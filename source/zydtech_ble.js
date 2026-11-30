@@ -119,6 +119,8 @@
     this._rxText = "";
     this._last = new Map();
     this._lastFrame = "";
+    this._lastNotifyRaw = "";
+    this._lastNotifyAt = 0;
     this._lastLogAt = 0;
     this._keepTimer = null;
     this._keepBusy = false;
@@ -251,10 +253,14 @@
   ZydtechBLE.prototype._write = async function (char, bytes, label) {
     if (!char) throw new Error((label || "characteristic") + " not available");
     try {
-      if (char.properties && char.properties.writeWithoutResponse && char.writeValueWithoutResponse) {
-        await char.writeValueWithoutResponse(bytes);
-      } else if (char.writeValueWithResponse) {
+      // AovoPRO writes data with a request/response write (Nordic's writeType
+      // 2 = WRITE_TYPE_DEFAULT). Prefer that when the characteristic allows
+      // it; some firmware ignores write-without-response on F1F1.
+      const canWithResponse = !char.properties || !!char.properties.write;
+      if (canWithResponse && char.writeValueWithResponse) {
         await char.writeValueWithResponse(bytes);
+      } else if (char.writeValueWithoutResponse) {
+        await char.writeValueWithoutResponse(bytes);
       } else {
         await char.writeValue(bytes);
       }
@@ -315,6 +321,15 @@
   ZydtechBLE.prototype._onDataNotify = function (event) {
     const v = event.target.value;
     const bytes = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+    // Raw notification log (throttled) so a unexpected/unknown frame layout is
+    // still visible in Debug even when the parser cannot make sense of it.
+    const raw = hex(bytes);
+    const now = Date.now();
+    if (raw !== this._lastNotifyRaw || now - this._lastNotifyAt > 1000) {
+      this._lastNotifyRaw = raw;
+      this._lastNotifyAt = now;
+      this.log("← aovo notify " + raw);
+    }
     this._append(bytes);
     this._parseRx();
   };
