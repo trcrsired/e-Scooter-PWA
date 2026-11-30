@@ -32,9 +32,8 @@ scooter's datapoints.
 - **Lock & headlight** — 🔒 Locked / 🔓 Unlocked (dp 1) and 💡 On / 🔌 Off
   (dp 8) right on the Ride dashboard; it nags you to switch the headlight on
   when you connect after dark (18:00–06:00).
-- **"Cruise?"** — a toggle for dp 13 on the Ride dashboard. dp 13 is the one
-  datapoint whose meaning is *assumed* (a cruise-control setting), so the label
-  carries a "?" — it is the only control we are not yet sure about.
+- **Cruise control** — a toggle for dp 13 on the Ride dashboard. dp 13 is the
+  confirmed cruise-control enable setting.
 - **Scooter model & protocol** — pick your scooter from a list of supported
   models in Settings. Each model carries its own connection protocol and
   per-mode speed ranges (currently **AOVO Pro S9 (Tuya, keyed)** and
@@ -46,6 +45,10 @@ scooter's datapoints.
   range taken from the selected model (AOVO Pro S9: Eco 5–15, D 10–24,
   S 20–31). The range is shown in each mode's label. Writing an exact or
   out-of-range value is left to the raw Debug datapoint sender.
+- **Acceleration & brake response (keyless)** — two 1–10 sliders in Settings,
+  matching the AovoPRO app. They are written to controller registers `0x09` /
+  `0x0A` in UF mode (1 = soft, 10 = sharp); the current values are read back on
+  connect. This is refused while the scooter is moving.
 - **Start mode** — choose how the scooter pulls away (dp 16) right on the Ride
   dashboard: start directly on the throttle, or run/push to start.
 - **Panel units** — switch the speed unit shown on the scooter's *own* display

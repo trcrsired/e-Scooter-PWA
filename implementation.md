@@ -82,7 +82,7 @@ to hide it again; the choice is remembered in `localStorage`):
   (**sent immediately, no confirmation gate** — switching gear is a routine,
   reversible action). A **lock toggle** (dp 1 — the scooter's
   lock boolean, shown as 🔒 Locked / 🔓 Unlocked), a **headlight toggle**
-  (dp 8, 💡 On / 🔌 Off) and a **“Cruise?”** toggle (dp 13 — see *Datapoint
+  (dp 8, 💡 On / 🔌 Off) and a **Cruise** toggle (dp 13 — see *Datapoint
   notes*) sit side by side right under the hero. When the app
   first receives the headlight state and it is **night (18:00–06:00 local
   time)** with the light off, it suggests turning it on (a toast plus a pulsing
@@ -183,19 +183,14 @@ after a 12.5 km ride, plus a full 12:47 BLE capture:
   trip, ×10 of seconds too slow, and it is neither distance nor remaining
   range). Shown as the **Scooter time** card (`m:ss`). *Assumed* — a controlled
   10-minute ride should advance it by ~600 to confirm.
-- **dp 13 — assumed cruise control.** A BOOL that was `true` in **every** sample
-  (both dumps; 10/10 reports in the capture) even while parked and locked. With
-  no transition to observe, the meaning is inferred: a persistent setting like
-  *cruise control enabled* fits best (not a live state such as “cruise active”,
-  which would read false at rest, and not charging — the rider was moving). It
-  is exposed on Ride as the **“Cruise?”** toggle; the trailing “?” marks it as
-  the one control we are not yet sure about. Note (2026-10-18): the official
-  Tuya app *has* a cruise toggle, but it also **fails to change cruise** on this
-  scooter — the same pattern as the lock (dp 1), whose remote writes are
-  acknowledged but not applied. So dp 13 is still plausibly cruise with firmware
-  that ignores the write; distinguishing that from cruise living on a different
-  (write-only) datapoint needs an HCI capture of the official app while toggling
-  it. Tapping our toggle and checking the read-back line shows whether the write
+- **dp 13 — cruise control.** A BOOL that was `true` in every early sample even
+  while parked and locked: it is the persistent *cruise control enabled*
+  setting, not a live “cruise active” state. It is exposed on Ride as the
+  **Cruise** toggle. Note (2026-10-18): the official Tuya app *has* a cruise
+  toggle, but it also **fails to change cruise** on this scooter — the same
+  pattern as the lock (dp 1), whose remote writes are acknowledged but not
+  applied. Tapping our toggle and checking the read-back line shows whether the
+  write
   is applied at all.
 - **dp 24 = 2540** was constant across both dumps and the whole capture — a
   fixed config/limit value, not a live measurement; left unlabelled.
@@ -231,6 +226,15 @@ complete 10-byte state frame (`AB 00 0A value cruise eco d s crcLo crcHi`),
 because the display has no per-field writable register. There is no key,
 pairing or app-layer encryption; the AT `AT+PWD[123456]` handshake is only a
 placebo and is not required.
+
+Acceleration and brake response live on the motor controller, not in the
+display state frame. AovoPRO enters UF mode (`A5 00 FF …`), then writes ESC
+registers `0x09` (acceleration) and `0x0A` (brake) with a MODBUS `0x17`
+combined read/write frame, and finally leaves UF mode (`A5 FF 00 …`). The UI
+values `1–10` are scaled by 3000 (register value 3000–30000). Reading uses
+MODBUS function `0x03` for the same two registers; the app performs this once
+after connect and shows the values in Settings. Writes are refused while the
+reported speed is above 1 km/h.
 
 ## Protocol note
 

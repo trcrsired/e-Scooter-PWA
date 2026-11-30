@@ -114,9 +114,13 @@
 
     this.connected = false;
     // Address byte to use when writing. The display reports its own address in
-    // every monitor frame (0xAB on AOVO, 0xAF on ePowerFun), so adopt it rather
-    // than assuming a vendor.
+    // every monitor frame (0xAB on AOVO, 0xAF on ePowerFun, 0xAC on this SN_
+    // model), so adopt it rather than assuming a vendor.
     this.head = HEAD_MONITOR;
+    // Controller register values (1..10) read from the ESC in UF mode.
+    this.adv = { accel: null, brake: null };
+    this._busy = false;
+    this._pendingRead = null;
     this._rx = new Uint8Array(0);
     this._rxText = "";
     this._last = new Map();
@@ -284,6 +288,7 @@
   // (ZydDash) and does not change any scooter setting, so it is also used to
   // keep the stream alive when the burst stops.
   ZydtechBLE.prototype.requestStatus = async function () {
+    if (this._busy) return; // UF-mode parameter access owns the link
     try { await this._writeData(Uint8Array.of(0xaa)); }
     catch (_) {}
   };
@@ -293,7 +298,9 @@
   // until it has seen these A5 transport frames; the 0xAA probe alone only
   // works on some ePowerFun firmware.
   const STOP_UF = Uint8Array.of(HEAD_TRAN, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, END_TRAN);
+  const ENTER_UF = Uint8Array.of(HEAD_TRAN, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, END_TRAN);
   const KEEP = Uint8Array.of(HEAD_TRAN, 0x02, 0xfd, END_TRAN);
+  const ESC_ADDR = 0x01;
 
   ZydtechBLE.prototype._startup = async function () {
     const pause = () => new Promise(resolve => setTimeout(resolve, 50));
@@ -310,7 +317,7 @@
   };
 
   ZydtechBLE.prototype._keepAlive = function () {
-    if (!this.connected || this._keepBusy) return;
+    if (!this.connected || this._keepBusy || this._busy) return;
     if (Date.now() - this._lastTelemetryAt < 400) return;
     this._keepBusy = true;
     // AovoPRO keeps the monitor mode alive with the short A5 heartbeat; mix
@@ -357,6 +364,25 @@
     const buf = this._rx;
     while (off < buf.length) {
       const head = buf[off];
+
+      // Replies to our MODBUS 0x03 register read: 01 03 <count> <data…> <crc>.
+      if (head === HEAD_ESC && this._pendingRead) {
+        if (buf.length - off < 5) break;
+        const count = buf[off + 2];
+        const total = 5 + count;
+        if (buf.length - off < total) break;
+        const frame = buf.slice(off, off + total);
+        const want = (frame[total - 2] & 0xff) | ((frame[total - 1] & 0xff) << 8);
+        if (crc16(frame.subarray(0, total - 2)) === want) {
+          const regs = [];
+          for (let i = 0; i + 1 < count; i += 2) regs.push(u16(frame, 3 + i));
+          const pending = this._pendingRead;
+          this._pendingRead = null;
+          if (pending) pending.resolve(regs);
+          off += total;
+          continue;
+        }
+      }
 
       // 0xA5 transport/UF frames are 8 bytes ending in 0x5A and have no CRC.
       // We do not need them, but they must not be mistaken for a 25-byte
@@ -481,6 +507,7 @@
   /* ---- app-facing control surface ---- */
   ZydtechBLE.prototype.sendDp = function (id, type, value) {
     if (!this.allowWrites) throw new Error("sending is disabled (arm-switch is off)");
+    if (this._busy) throw new Error("a response read/write is in progress; try again in a moment");
     const n = Number(value);
     switch (Number(id)) {
       case 1: this.state.lock = !!(value === true || n); break;
@@ -531,6 +558,127 @@
     p[9] = (crc >> 8) & 0xff;
     this.log("→ aovo " + hex(p));
     this._writeData(p).catch(() => {});
+  };
+
+  /* ---- advanced parameters (controller registers, UF mode) ---- */
+  // AovoPRO maps the UI sliders 1..10 to controller registers 0x09
+  // (acceleration response) and 0x0A (brake response), scaled by 3000.
+  const ADV_ACCEL_REG = 0x09;
+  const ADV_BRAKE_REG = 0x0a;
+  const ADV_SCALE = 3000;
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  ZydtechBLE.prototype._modbusWriteRegisters = async function (addr, values) {
+    const n = values.length;
+    const p = new Uint8Array(13 + n * 2);
+    p[0] = ESC_ADDR;
+    p[1] = 0x17; // combined read + write
+    p[2] = (addr >> 8) & 0xff;
+    p[3] = addr & 0xff;
+    p[4] = (n >> 8) & 0xff;
+    p[5] = n & 0xff;
+    p[6] = (addr >> 8) & 0xff;
+    p[7] = addr & 0xff;
+    p[8] = (n >> 8) & 0xff;
+    p[9] = n & 0xff;
+    p[10] = (n * 2) & 0xff;
+    for (let i = 0; i < n; i++) {
+      p[11 + i * 2] = (values[i] >> 8) & 0xff;
+      p[12 + i * 2] = values[i] & 0xff;
+    }
+    const crc = crc16(p.subarray(0, 11 + n * 2));
+    p[11 + n * 2] = crc & 0xff;
+    p[12 + n * 2] = (crc >> 8) & 0xff;
+    this.log("→ aovo esc " + hex(p));
+    await this._writeData(p);
+  };
+
+  ZydtechBLE.prototype._modbusReadRegisters = function (addr, count, timeoutMs) {
+    return new Promise((resolve, reject) => {
+      const p = new Uint8Array(8);
+      p[0] = ESC_ADDR;
+      p[1] = 0x03; // read holding registers
+      p[2] = (addr >> 8) & 0xff;
+      p[3] = addr & 0xff;
+      p[4] = (count >> 8) & 0xff;
+      p[5] = count & 0xff;
+      const crc = crc16(p.subarray(0, 6));
+      p[6] = crc & 0xff;
+      p[7] = (crc >> 8) & 0xff;
+      const finish = regs => {
+        clearTimeout(timer);
+        if (this._pendingRead === pending) this._pendingRead = null;
+        resolve(regs);
+      };
+      const timer = setTimeout(() => finish(null), timeoutMs || 800);
+      const pending = { resolve: finish, reject };
+      this._pendingRead = pending;
+      this.log("→ aovo esc " + hex(p));
+      this._writeData(p).catch(err => {
+        clearTimeout(timer);
+        if (this._pendingRead === pending) this._pendingRead = null;
+        reject(err);
+      });
+    });
+  };
+
+  // Run fn() while the display is in UF mode (direct ESC access), then always
+  // return to monitor mode and restart the telemetry stream.
+  ZydtechBLE.prototype._withUF = async function (fn) {
+    if (this._busy) throw new Error("another scooter parameter operation is in progress");
+    if (this._telemetry && this._telemetry.speed > 1) {
+      throw new Error("stop the scooter before changing response settings");
+    }
+    this._busy = true;
+    try {
+      this.log("→ aovo UF mode on");
+      await this._writeData(ENTER_UF);
+      await pause(120);
+      const result = await fn();
+      await pause(120);
+      return result;
+    } finally {
+      try {
+        for (let i = 0; i < 5; i++) { await this._writeData(STOP_UF); await pause(50); }
+        for (let i = 0; i < 3; i++) { await this._writeData(KEEP); await pause(50); }
+        this.log("→ aovo UF mode off; monitor mode restored");
+      } catch (e) {
+        this.log("UF mode exit failed: " + (e && e.message ? e.message : e));
+      }
+      this._lastTelemetryAt = Date.now();
+      this._busy = false;
+      this.requestStatus();
+    }
+  };
+
+  ZydtechBLE.prototype.readAdvParams = async function () {
+    return this._withUF(async () => {
+      const regs = await this._modbusReadRegisters(ADV_ACCEL_REG, 2, 1000);
+      if (!regs || regs.length < 2) {
+        this.log("could not read acceleration/brake response");
+        return null;
+      }
+      const clamp = v => Math.max(1, Math.min(10, Math.round(v / ADV_SCALE)));
+      this.adv.accel = clamp(regs[0]);
+      this.adv.brake = clamp(regs[1]);
+      this.log("aovo response: accel " + this.adv.accel + "/10, brake " + this.adv.brake + "/10");
+      return { accel: this.adv.accel, brake: this.adv.brake };
+    });
+  };
+
+  ZydtechBLE.prototype.setAdvParams = async function (values) {
+    const clamp = v => Math.max(1, Math.min(10, Math.round(Number(v))));
+    const accel = clamp(values && values.accel);
+    const brake = clamp(values && values.brake);
+    return this._withUF(async () => {
+      // One 0x17 write for both adjacent registers 0x09/0x0A.
+      await this._modbusWriteRegisters(ADV_ACCEL_REG, [accel * ADV_SCALE, brake * ADV_SCALE]);
+      await pause(150);
+      this.adv.accel = accel;
+      this.adv.brake = brake;
+      this.log("→ aovo response set: accel " + accel + "/10, brake " + brake + "/10");
+      return { accel, brake };
+    });
   };
 
   // Debug raw console: hex bytes to the data channel, or a literal AT command

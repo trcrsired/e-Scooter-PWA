@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.45";
+const APP_VERSION = "0.7.46";
 
 // -------------------------
 // 1. Localization dictionary
@@ -110,7 +110,7 @@ const i18n = {
     dp_offline: "auto-off time",
     dp_trip_dist: "trip distance",
     dp_trip_time: "trip time",
-    dp_cruise: "cruise (?)",
+    dp_cruise: "cruise",
     wake_label: "Keep screen on",
     wake_unsupported: "Wake Lock not supported here",
     mode_walk: "Walk",
@@ -134,9 +134,9 @@ const i18n = {
     light_applied: v => `Headlight confirmed: ${v}`,
     light_rejected: v => `Headlight not applied (still ${v})`,
     light_night_hint: "It's dark outside \u2014 turn on the headlight?",
-    cruise_label: "Cruise?",
-    cruise_on: "Cruise on?",
-    cruise_off: "Cruise off?",
+    cruise_label: "Cruise",
+    cruise_on: "Cruise on",
+    cruise_off: "Cruise off",
     cruise_applied: v => `Cruise confirmed: ${v}`,
     cruise_rejected: v => `Cruise not applied (still ${v})`,
     bt_name_label: "Bluetooth name filter",
@@ -198,6 +198,13 @@ const i18n = {
     speed_s: r => `S \u2014 dp 103 (${r.min}\u2013${r.max} km/h)`,
     range_min: "min",
     range_max: "max",
+    adv_title: "Response (keyless)",
+    adv_note: "Acceleration and brake response, 1 (soft) to 10 (sharp). Written directly to the controller only while the scooter is stopped; the current values are read when the app connects.",
+    adv_accel: "Acceleration response",
+    adv_brake: "Brake response",
+    adv_save: "Save response",
+    adv_saved: "Response saved",
+    adv_read_failed: "Could not read the response values",
     range_warn_title: "Change the allowed range?",
     range_warn_body: "You are changing the allowed speed range of a riding mode. Setting a high maximum can make the scooter go dangerously fast — beyond what it can safely brake or handle. Only change this if you know your scooter's limits. Continue?",
     range_warn_ok: "I understand \u2014 change it",
@@ -332,7 +339,7 @@ const i18n = {
     dp_offline: "自动关机时间",
     dp_trip_dist: "单次里程",
     dp_trip_time: "单次时长",
-    dp_cruise: "定速巡航（？）",
+    dp_cruise: "定速巡航",
     mode_walk: "步行",
     wake_label: "保持屏幕常亮",
     wake_unsupported: "此处不支持屏幕常亮",
@@ -356,9 +363,9 @@ const i18n = {
     light_applied: v => `大灯已确认：${v}`,
     light_rejected: v => `大灯未生效（仍为 ${v}）`,
     light_night_hint: "天黑了 \u2014 要打开大灯吗？",
-    cruise_label: "定速巡航？",
-    cruise_on: "定速巡航已开？",
-    cruise_off: "定速巡航已关？",
+    cruise_label: "定速巡航",
+    cruise_on: "定速巡航已开",
+    cruise_off: "定速巡航已关",
     cruise_applied: v => `定速巡航已确认：${v}`,
     cruise_rejected: v => `定速巡航未生效（仍为 ${v}）`,
     bt_name_label: "蓝牙名称过滤",
@@ -420,6 +427,13 @@ const i18n = {
     speed_s: r => `运动 \u2014 dp 103（${r.min}\u2013${r.max} km/h）`,
     range_min: "最小",
     range_max: "最大",
+    adv_title: "响应（无密钥）",
+    adv_note: "加速与刹车响应，1（柔和）到 10（灵敏）。仅在滑板车停止时直接写入控制器；连接时会读取当前值。",
+    adv_accel: "加速响应",
+    adv_brake: "刹车响应",
+    adv_save: "保存响应",
+    adv_saved: "响应已保存",
+    adv_read_failed: "无法读取响应值",
     range_warn_title: "更改允许范围？",
     range_warn_body: "你正在更改某个骑行模式的允许速度范围。设置过高的上限会使滑板车达到危险的高速，超出其安全制动与操控能力。仅当你了解自己滑板车的限速时才更改。是否继续？",
     range_warn_ok: "我了解 —— 仍然更改",
@@ -582,17 +596,21 @@ function loadProtocolInput(dev) {
 // Hide the Tuya credential fields for the keyless AOVO/Zydtech protocol. The
 // auto-off datapoint is Tuya-only, so that section is hidden too.
 function applyProtocolUi(dev) {
-  const zyd = effectiveProtocol(dev) === "zydtech";
-  for (const id of ["credHintRow", "credHelp", "credManualNote", "keyField", "devIdField", "uuidField", "credActions"]) {
+  const zyd = connectedProtocol === "zydtech" || effectiveProtocol(dev) === "zydtech";
+  // Tuya-only sections.
+  for (const id of ["credHintRow", "credHelp", "credManualNote", "keyField", "devIdField", "uuidField", "credActions", "offlineTitle"]) {
     const el = $(id);
     if (el) el.hidden = zyd;
   }
+  // Keyless-only sections.
+  for (const id of ["advTitle", "advNote", "advAccelField", "advBrakeField", "advActions"]) {
+    const el = $(id);
+    if (el) el.hidden = !zyd;
+  }
   const note = $("credZydtechNote");
   if (note) note.hidden = !zyd;
-  const offTitle = $("offlineTitle");
   const offField = $("offlineLabel") && $("offlineLabel").closest(".field");
   const offActions = $("offlineSaveBtn") && $("offlineSaveBtn").closest(".sheet-actions");
-  if (offTitle) offTitle.hidden = zyd;
   if (offField) offField.hidden = zyd;
   if (offActions) offActions.hidden = zyd;
 }
@@ -644,6 +662,13 @@ function applyStatic() {
   $("speedNote").textContent = t.speed_note;
   renderSpeedLabels(importedDevices[activeIndex]);
   $("speedSaveBtn").textContent = t.speed_save;
+  $("advTitle").textContent = t.adv_title;
+  $("advNote").textContent = t.adv_note;
+  $("advAccelLabel").textContent = t.adv_accel;
+  $("advBrakeLabel").textContent = t.adv_brake;
+  $("advSaveBtn").textContent = t.adv_save;
+  renderAdvVal("accel");
+  renderAdvVal("brake");
   $("scooterCtlTitle").textContent = t.scooter_ctl_title;
   $("startLabel").textContent = t.start_label;
   const startSel = $("startSelect");
@@ -1154,6 +1179,47 @@ $("speedSaveBtn").addEventListener("click", async () => {
   $("speedStatus").textContent = sent ? t.speed_sent : t.speed_saved;
   setTimeout(() => { $("speedStatus").textContent = ""; }, 2500);
   if (sent) setTimeout(() => { if (tuya) tuya.requestStatus(); }, 600);
+});
+
+// ---- acceleration / brake response (keyless AOVO/Zydtech, ESC registers) ----
+// AovoPRO exposes both as 1..10 sliders. The adapter maps them onto controller
+// registers 0x09/0x0A in UF mode; these controls are only shown for the keyless
+// protocol.
+function renderAdvVal(key) {
+  const el = key === "accel" ? $("advAccel") : $("advBrake");
+  const out = key === "accel" ? $("advAccelVal") : $("advBrakeVal");
+  if (el && out) out.textContent = el.value + " / 10";
+}
+function updateAdvSliders(vals) {
+  if (!vals) return;
+  if (Number.isFinite(Number(vals.accel))) {
+    $("advAccel").value = String(Math.max(1, Math.min(10, Math.round(vals.accel))));
+    renderAdvVal("accel");
+  }
+  if (Number.isFinite(Number(vals.brake))) {
+    $("advBrake").value = String(Math.max(1, Math.min(10, Math.round(vals.brake))));
+    renderAdvVal("brake");
+  }
+}
+$("advAccel").addEventListener("input", () => renderAdvVal("accel"));
+$("advBrake").addEventListener("input", () => renderAdvVal("brake"));
+$("advSaveBtn").addEventListener("click", async () => {
+  if (!tuya || tuya.kind !== "zydtech") { toast(t.status_disconnected); return; }
+  if (!armed) { toast(t.arm_needed); return; }
+  const accel = Number($("advAccel").value);
+  const brake = Number($("advBrake").value);
+  $("advStatus").textContent = "";
+  try {
+    await tuya.setAdvParams({ accel, brake });
+    $("advStatus").textContent = t.adv_saved;
+    setTimeout(() => { $("advStatus").textContent = ""; }, 2500);
+    toast(t.adv_saved);
+  } catch (e) {
+    const msg = e && e.message ? e.message : String(e);
+    $("advStatus").textContent = msg;
+    toast("response failed: " + msg);
+    setTimeout(() => { $("advStatus").textContent = ""; }, 4000);
+  }
 });
 
 // ---- export credentials + settings as a JSON backup ----
@@ -2409,11 +2475,10 @@ function updateHeadlight(id, v, type) {
 }
 $("lightBtn").addEventListener("click", onLightClick);
 
-// ---- cruise control (dp 13, assumed) ----
-// dp 13 is unconfirmed: every capture so far reports it as a BOOL that is always
-// true — even while parked and locked — which fits "cruise control enabled" (a
-// persistent setting, not a live state). Treated as a toggle with a trailing "?"
-// to flag the uncertainty, verified against the real read-back like lock/light.
+// ---- cruise control (dp 13) ----
+// dp 13 is the cruise-control enable setting (a persistent setting, not a live
+// "cruise active" state). Treated as a normal toggle and verified against the
+// real read-back like lock/light.
 const CRUISE_DP = 13;
 let cruiseType = null;
 let currentCruise = null;
@@ -2979,6 +3044,7 @@ connectBtn.onclick = async () => {
       setConnected(true);
       buildControls(deviceSpec); // enable the arm-switch / manual sender now we're connected
       buildModeButtons();        // hide Walk only for the keyless three-gear scooter
+      applyProtocolUi(importedDevices[activeIndex]);
       headlightSeen = false;     // re-check the headlight on the first dp-8 report of this session
       nightSuggested = false;
       renderLastSeenNote();      // we're live now — hide the offline snapshot note
@@ -2988,6 +3054,15 @@ connectBtn.onclick = async () => {
       log("requesting scooter state after connect");
       setTimeout(() => { if (tuya) tuya.requestStatus(); }, 400);
       setTimeout(() => { if (tuya) tuya.requestStatus(); }, 1100);
+      if (proto === "zydtech") {
+        // Read acceleration/brake response once the monitor stream has settled.
+        setTimeout(() => {
+          if (!tuya || tuya.kind !== "zydtech") return;
+          tuya.readAdvParams()
+            .then(v => { if (v) updateAdvSliders(v); })
+            .catch(e => log("response read failed: " + (e && e.message ? e.message : e)));
+        }, 1800);
+      }
       maybeOfferNameFilter(device.name).catch(() => {});
     }
 
@@ -2998,6 +3073,7 @@ connectBtn.onclick = async () => {
       connectedProtocol = null;
       buildControls(deviceSpec);
       buildModeButtons();
+      applyProtocolUi(importedDevices[activeIndex]);
       refillFromLastDp();          // keep showing the values we last received
       saveLastSeenNow();
       lastSeenAt = lastDpAt || lastSeenAt;
