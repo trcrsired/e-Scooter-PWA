@@ -229,7 +229,9 @@
     }
 
     this.connected = true;
-    this.log("notifications started; requesting telemetry");
+    this.log("notifications started; running AovoPRO startup sequence");
+    await this._startup();
+    this.log("requesting telemetry");
     // A burst is a handful of notifications, not a continuous stream, so ask
     // for a fresh burst a few times per second while connected.
     this._keepTimer = setInterval(() => this._keepAlive(), 250);
@@ -276,11 +278,36 @@
     catch (_) {}
   };
 
+  // AovoPRO's startup sequence (BleCore listener: sendStopTran ×5, then
+  // sendKeep ×3, 50 ms apart). The display never starts its monitor stream
+  // until it has seen these A5 transport frames; the 0xAA probe alone only
+  // works on some ePowerFun firmware.
+  const STOP_UF = Uint8Array.of(HEAD_TRAN, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, END_TRAN);
+  const KEEP = Uint8Array.of(HEAD_TRAN, 0x02, 0xfd, END_TRAN);
+
+  ZydtechBLE.prototype._startup = async function () {
+    const pause = () => new Promise(resolve => setTimeout(resolve, 50));
+    this.log("→ aovo startup: leave UF mode (5× A5 FF 00)");
+    for (let i = 0; i < 5; i++) {
+      try { await this._writeData(STOP_UF); } catch (_) {}
+      await pause();
+    }
+    this.log("→ aovo startup: keep monitor mode (3× A5 02 FD)");
+    for (let i = 0; i < 3; i++) {
+      try { await this._writeData(KEEP); } catch (_) {}
+      await pause();
+    }
+  };
+
   ZydtechBLE.prototype._keepAlive = function () {
     if (!this.connected || this._keepBusy) return;
     if (Date.now() - this._lastTelemetryAt < 400) return;
     this._keepBusy = true;
-    this._writeData(Uint8Array.of(0xaa))
+    // AovoPRO keeps the monitor mode alive with the short A5 heartbeat; mix
+    // in the harmless 0xAA telemetry probe so the stream restarts if it stops.
+    this._keepCount = (this._keepCount || 0) + 1;
+    const frame = (this._keepCount % 8 === 0) ? KEEP : Uint8Array.of(0xaa);
+    this._writeData(frame)
       .catch(() => {})
       .finally(() => { this._keepBusy = false; });
   };
