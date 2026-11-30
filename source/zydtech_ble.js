@@ -457,12 +457,15 @@
 
   ZydtechBLE.prototype._parseConfig = function (b) {
     if (b.length < 7) return;
-    // Packet type 1: byte 3 is the fixed control value (0x03); bytes 4-6 are
-    // the per-gear speed limits in km/h.
+    // Packet type 1: byte 3 is the cruise control value; bytes 4-6 are the
+    // per-gear speed limits in km/h.
+    const prev = [this.state.limitCruise, this.state.limit1, this.state.limit2, this.state.limit3].join("/");
     this.state.limitCruise = b[3] & 0xff;
     this.state.limit1 = b[4] & 0xff;
     this.state.limit2 = b[5] & 0xff;
     this.state.limit3 = b[6] & 0xff;
+    const now = [this.state.limitCruise, this.state.limit1, this.state.limit2, this.state.limit3].join("/");
+    if (now !== prev) this.log("aovo limits (cruise/eco/d/s): " + now);
     this._emit(101, DT.VALUE, this.state.limit1);
     this._emit(102, DT.VALUE, this.state.limit2);
     this._emit(103, DT.VALUE, this.state.limit3);
