@@ -1,8 +1,10 @@
 # E-Scooter-PWA
 
-A **GPLv3** free-software Progressive Web App (PWA) that talks directly to a
-**Tuya BLE electric scooter** from the browser — no cloud account, no server, no
-vendor app. Your credentials and data stay on your device.
+A **GPLv3** free-software Progressive Web App (PWA) that talks directly to an
+electric scooter from the browser — no cloud account, no server, no vendor app.
+It supports both the keyed **Tuya BLE** scooters and the keyless
+**AOVO / Zydtech** scooters used by the AovoPRO and 365Scooter apps. Your
+credentials and data stay on your device.
 
 The goal: ride with a phone mounted on the handlebars and get a clean
 speedometer, spoken speed call-outs, a speed warning, and a way to switch ride
@@ -17,8 +19,8 @@ scooter's datapoints.
   voltage, temperature, total distance, plus the scooter's own **trip
   distance** dp 5 and **trip time** dp 6). Speed comes from the browser
   Geolocation API's own `coords.speed` (GNSS doppler) when available; otherwise
-  it is estimated from position over a 30 s window and capped at the scooter's
-  reported panel speed (dp 2).
+  it is estimated from position over a 30 s window. The scooter's panel speed
+  (dp 2) is shown separately and never gates the GPS speed.
 - **Voice announcements** — optional spoken speed every *N* seconds, with a
   choice of any speech voice the browser offers. Unlimited by default (leave the
   *times* box empty) so it loops forever every *N* seconds.
@@ -33,10 +35,12 @@ scooter's datapoints.
 - **"Cruise?"** — a toggle for dp 13 on the Ride dashboard. dp 13 is the one
   datapoint whose meaning is *assumed* (a cruise-control setting), so the label
   carries a "?" — it is the only control we are not yet sure about.
-- **Scooter model** — pick your scooter from a list of supported models in
-  Settings. Each model carries its own per-mode speed ranges (currently
-  **AOVO Pro S9 (YFS-Z1)**: Eco 5–15, D 10–24, S 20–31); the choice is stored on
-  the profile and drives the sliders below. More models can be added over time.
+- **Scooter model & protocol** — pick your scooter from a list of supported
+  models in Settings. Each model carries its own connection protocol and
+  per-mode speed ranges (currently **AOVO Pro S9 (Tuya, keyed)** and
+  **AOVO / 365Scooter (Zydtech, keyless)**, both Eco 5–15, D 10–24, S 20–31).
+  The choice is stored on the profile and drives the sliders below; automatic
+  GATT detection is the default, so an unmodified profile usually just works.
 - **Speed limits** — set the Eco / D / S maximum speed (km/h) in Settings
   (datapoints 101 / 102 / 103) with a slider per mode, confined to that mode's
   range taken from the selected model (AOVO Pro S9: Eco 5–15, D 10–24,
@@ -63,13 +67,14 @@ scooter's datapoints.
 
 ## Why
 
-Tuya scooters are normally only controllable through the vendor app and the
-Tuya cloud. This project instead speaks the local **BLE protocol** from the
-browser (Web Bluetooth), so it works offline, keeps your `local_key` in
+Scooters are normally only controllable through the vendor app and often a
+cloud account. This project instead speaks the local **BLE protocol** from the
+browser (Web Bluetooth), so it works offline, keeps your credentials in
 `localStorage`, and can show you the data the official app hides.
 
 It was written for a Tuya BLE **v4** scooter (YFS-Z1 / AOVO class), but it also
-implements the older **v3** GATT generation.
+implements the older **v3** GATT generation and the keyless AOVO/Zydtech
+protocol (GATT `F1F0` / `F2F0`, MODBUS CRC16 frames) used by the AovoPRO app.
 
 ## Quick start
 
@@ -82,9 +87,11 @@ or HTTPS. Then:
 
 1. Open the page in Chrome/Edge on Android or desktop.
 2. Tap **Connect to scooter** and pick your scooter.
-3. Open **Settings → Credential** and either **load your scooter's JSON** from
-   the Tuya IoT platform (<https://iot.tuya.com/> — there's a step-by-step guide
-   in the app) or enter `local_key` / `device_id` / `uuid` by hand.
+3. For a **Tuya** scooter, open **Settings → Credential** and either **load your
+   scooter's JSON** from the Tuya IoT platform (<https://iot.tuya.com/> — there
+   is a step-by-step guide in the app) or enter `local_key` / `device_id` /
+   `uuid` by hand. For a keyless **AOVO / Zydtech** scooter there is nothing to
+   enter: select the keyless model (or leave protocol detection on auto).
 
 Sending commands is armed by default. The controls on the Ride dashboard and in
 Settings send straight to the scooter; only the raw **Debug** controls ask for a

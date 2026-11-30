@@ -210,6 +210,15 @@
         <span id="modelNote" class="saved-note"></span>
       </div>
       <div class="field">
+        <label id="protocolLabel" for="protocolSelect"></label>
+        <select id="protocolSelect">
+          <option value="auto"></option>
+          <option value="tuya"></option>
+          <option value="zydtech"></option>
+        </select>
+        <span id="protocolNote" class="saved-note"></span>
+      </div>
+      <div class="field">
         <label id="btNameLabel" for="btNameInput"></label>
         <input id="btNameInput" type="text" autocomplete="off" spellcheck="false" placeholder="demo">
         <span id="btNameNote" class="saved-note"></span>
@@ -254,10 +263,11 @@
       </div>
 
       <h3 id="credTitle" class="sheet-section-title"></h3>
-      <p class="sheet-hint small">
+      <p class="sheet-hint small" id="credHintRow">
         <span id="credHintText"></span>
         <a href="https://iot.tuya.com/" target="_blank" rel="noopener">iot.tuya.com</a>
       </p>
+      <div class="tile-meta" id="credZydtechNote" hidden></div>
       <div class="field">
         <label id="importLabel" for="importInput"></label>
         <input id="importInput" type="file" accept="*/*">
@@ -271,29 +281,29 @@
         <div class="tile-meta" id="exportNote"></div>
         <span id="exportStatus" class="saved-note"></span>
       </div>
-      <details class="help">
+      <details class="help" id="credHelp">
         <summary id="credHelpSummary"></summary>
         <ol id="credSteps"></ol>
       </details>
 
       <div class="tile-meta" id="credManualNote"></div>
-      <div class="field">
+      <div class="field" id="keyField">
         <label id="keyLabel" for="keyInput"></label>
         <input id="keyInput" type="password" autocomplete="off" autocapitalize="off"
                spellcheck="false" placeholder="local_key">
       </div>
-      <div class="field">
+      <div class="field" id="devIdField">
         <label id="devIdLabel" for="devIdInput"></label>
         <input id="devIdInput" type="text" autocomplete="off" autocapitalize="off"
                spellcheck="false" placeholder="device_id">
       </div>
-      <div class="field">
+      <div class="field" id="uuidField">
         <label id="uuidLabel" for="uuidInput"></label>
         <input id="uuidInput" type="text" autocomplete="off" autocapitalize="off"
                spellcheck="false" placeholder="uuid">
       </div>
 
-      <div class="sheet-actions">
+      <div class="sheet-actions" id="credActions">
         <button id="saveKeysBtn" class="primary"></button>
         <span id="keysStatus" class="saved-note"></span>
       </div>
@@ -301,6 +311,7 @@
   </div>
 
   <script src="tuya_ble.js"></script>
+  <script src="zydtech_ble.js"></script>
   <script src="offline_state.js"></script>
   <script src="app.js"></script>
   <script src="sw-register.js"></script>

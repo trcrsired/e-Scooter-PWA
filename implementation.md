@@ -1,13 +1,20 @@
 # E-Scooter-PWA — implementation
 
-A GPLv3 free-software PWA for a Tuya BLE e-scooter. For the project overview see
-[`README.md`](README.md); this document covers how it is built and run.
+A GPLv3 free-software PWA for Tuya BLE and AOVO/Zydtech e-scooters. For the
+project overview see [`README.md`](README.md); this document covers how it is
+built and run.
 
 - `source/` — the PWA itself; serve this directory (`python3 -m http.server`)
   - `tuya_ble.js` — the Tuya BLE (central/app side) protocol: GATT transport
     framing, CRC16, AES-128-CBC, the device-info/pair handshake and datapoint
     encode/decode, for both generations (v3 `2b10`/`2b11`, v4 `0xfd50`).
     Ported from the `tuya_ble` / `ha_tuya_ble` / `tuya_eboard` references.
+  - `zydtech_ble.js` — the keyless AOVO/Zydtech (AovoPRO / 365Scooter) protocol:
+    GATT `F1F0` (`F1F1` write / `F1F2` notify), optional AT service `F2F0`,
+    MODBUS CRC16 (low byte first), 25-byte telemetry/config parsing and the
+    10-byte `AB 00 0A …` control frame. Exposes the same
+    `connect` / `sendDp` / `requestStatus` / `onDp` surface as `TuyaBLE` and maps
+    its fields onto the existing dp ids.
   - `app.js` — UI, credential storage, CBC wrapper over the wasm crypto, and
     auto-generated controls from an imported datapoint spec.
   - `tuya_crypto.wasm` — MD5 + AES-128 (ECB primitive; CBC is built in JS).
@@ -201,6 +208,29 @@ send directly, and you can turn sending off in Debug — the library then
 refuses datapoint writes while `allowWrites` is false. This scooter is Tuya BLE
 **v4**; because neither reference project sends v4 datapoints, verify a harmless
 datapoint (e.g. the light) before trusting any DP that can affect motion.
+
+## AOVO / Zydtech protocol
+
+The keyless scooters expose two 16-bit services (expanded with the Bluetooth
+base UUID): `F1F0` with `F1F1` (app → display) and `F1F2` (display → app), plus
+an optional AT/command service `F2F0` (`F2F1` write, `F2F2` notify). Writing any
+byte (the app uses `0xAA`) to `F1F1` triggers a burst of notifications, which
+are 25-byte MODBUS-style frames:
+
+```
+AB 00 19 01 02 30 ... <crcLo> <crcHi>   type 0: telemetry
+AB 01 19 03 05 0F 16 ... <crcLo> <crcHi> type 1: per-gear speed limits
+```
+
+The CRC is MODBUS CRC16 over the first 23 bytes, stored low byte first. Type 0
+carries gear (0-based, +1 for the UI), SOC, speed (`u16BE / 1000` km/h), voltage
+(`u16BE / 10` V), current, temperatures, trip and total distance (`0.1 km`), and
+a status register whose bits map to headlight / cruise / start mode / units /
+lock. Type 1 carries the Eco / D / S limits in km/h. Controls are sent as one
+complete 10-byte state frame (`AB 00 0A value cruise eco d s crcLo crcHi`),
+because the display has no per-field writable register. There is no key,
+pairing or app-layer encryption; the AT `AT+PWD[123456]` handshake is only a
+placebo and is not required.
 
 ## Protocol note
 

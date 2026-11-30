@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.38";
+const APP_VERSION = "0.7.39";
 
 // -------------------------
 // 1. Localization dictionary
@@ -156,7 +156,19 @@ const i18n = {
     device_title: "Scooter",
     device_name_label: "Scooter name",
     model_label: "Scooter model",
-    model_note: "Sets the per-mode speed ranges used by the sliders below.",
+    model_note: "Sets the connection protocol and the per-mode speed ranges used by the sliders below.",
+    protocol_label: "Connection protocol",
+    protocol_note: "Auto-detect checks the device's GATT services after connecting. Choose Tuya for the keyed scooter, or AOVO / Zydtech for the keyless 365Scooter.",
+    protocol_auto: "Auto-detect",
+    protocol_tuya: "Tuya BLE (keyed)",
+    protocol_zydtech: "AOVO / Zydtech (keyless)",
+    cred_zydtech: "No key is needed for the AOVO / Zydtech protocol. The app connects directly and speaks the same MODBUS-style frames as the AovoPRO / 365Scooter apps.",
+    raw_title: "Raw BLE frame",
+    raw_hint: "Debug only: send hex bytes to F1F1, or a literal AT command to F2F1. The normal controls above are safer.",
+    raw_target_data: "Data F1F1",
+    raw_target_cmd: "AT F2F1",
+    raw_send: "Send raw",
+    raw_invalid: "Enter an even number of hex digits, or an AT command",
     device_pick_label: "Imported scooter",
     import_label: "Load JSON config",
     cred_hint: "Preferred: import your scooter's JSON from the Tuya IoT platform —",
@@ -366,7 +378,19 @@ const i18n = {
     device_title: "滑板车",
     device_name_label: "滑板车名称",
     model_label: "滑板车型号",
-    model_note: "决定下方滑块各模式的允许速度范围。",
+    model_note: "决定连接协议以及下方滑块各模式的允许速度范围。",
+    protocol_label: "连接协议",
+    protocol_note: "自动检测会在连接后查看设备的 GATT 服务。带密钥的滑板车选 Tuya，无密钥的 365Scooter 选 AOVO / Zydtech。",
+    protocol_auto: "自动检测",
+    protocol_tuya: "Tuya BLE（带密钥）",
+    protocol_zydtech: "AOVO / Zydtech（无密钥）",
+    cred_zydtech: "AOVO / Zydtech 协议不需要密钥。应用会直接连接，并使用与 AovoPRO / 365Scooter 相同的 MODBUS 风格帧。",
+    raw_title: "原始 BLE 帧",
+    raw_hint: "仅调试用：向 F1F1 发送十六进制字节，或向 F2F1 发送 AT 命令。正常控制请使用上方控件。",
+    raw_target_data: "数据 F1F1",
+    raw_target_cmd: "AT F2F1",
+    raw_send: "发送原始帧",
+    raw_invalid: "请输入偶数个十六进制数字，或 AT 命令",
     device_pick_label: "已导入的滑板车",
     import_label: "加载 JSON 配置",
     cred_hint: "推荐：从涂鸦 IoT 平台导入滑板车的 JSON ——",
@@ -492,7 +516,13 @@ if (!wakeSupported) {
 // profile, not per model.
 const DEVICE_MODELS = {
   "aovo-pro-s9": {
-    label: "AOVO Pro S9 (YFS-Z1)",
+    label: "AOVO Pro S9 (Tuya, keyed)",
+    protocol: "tuya",
+    ranges: { eco: { min: 5, max: 15 }, d: { min: 10, max: 24 }, s: { min: 20, max: 31 } },
+  },
+  "aovo-keyless": {
+    label: "AOVO / 365Scooter (Zydtech, keyless)",
+    protocol: "zydtech",
     ranges: { eco: { min: 5, max: 15 }, d: { min: 10, max: 24 }, s: { min: 20, max: 31 } },
   },
 };
@@ -512,6 +542,20 @@ function modelRanges(dev) {
 function speedRange(dev, key) {
   return modelRanges(dev)[key] || DEVICE_MODELS[DEFAULT_MODEL].ranges[key];
 }
+// Protocol selection is per profile. `auto` asks the GATT service list; the
+// model supplies the fallback and the default for old saved profiles.
+function configuredProtocol(dev) {
+  const p = dev && dev.protocol;
+  return (p === "tuya" || p === "zydtech" || p === "auto") ? p : "auto";
+}
+function modelProtocol(dev) {
+  const m = DEVICE_MODELS[(dev && dev.profile) || DEFAULT_MODEL];
+  return (m && m.protocol) || "tuya";
+}
+function effectiveProtocol(dev) {
+  const p = configuredProtocol(dev);
+  return p === "auto" ? modelProtocol(dev) : p;
+}
 function renderSpeedLabels(dev) {
   $("speedEcoLabel").textContent = t.speed_eco(speedRange(dev, "eco"));
   $("speedDLabel").textContent = t.speed_d(speedRange(dev, "d"));
@@ -530,12 +574,45 @@ function fillModelSelect() {
   }
   sel.value = DEVICE_MODELS[dev.profile] ? dev.profile : DEFAULT_MODEL;
 }
+function loadProtocolInput(dev) {
+  const sel = $("protocolSelect");
+  if (!sel) return;
+  sel.value = configuredProtocol(dev);
+}
+// Hide the Tuya credential fields for the keyless AOVO/Zydtech protocol. The
+// auto-off datapoint is Tuya-only, so that section is hidden too.
+function applyProtocolUi(dev) {
+  const zyd = effectiveProtocol(dev) === "zydtech";
+  for (const id of ["credHintRow", "credHelp", "credManualNote", "keyField", "devIdField", "uuidField", "credActions"]) {
+    const el = $(id);
+    if (el) el.hidden = zyd;
+  }
+  const note = $("credZydtechNote");
+  if (note) note.hidden = !zyd;
+  const offTitle = $("offlineTitle");
+  const offField = $("offlineLabel") && $("offlineLabel").closest(".field");
+  const offActions = $("offlineSaveBtn") && $("offlineSaveBtn").closest(".sheet-actions");
+  if (offTitle) offTitle.hidden = zyd;
+  if (offField) offField.hidden = zyd;
+  if (offActions) offActions.hidden = zyd;
+}
+
 // Change the active profile's model and re-bound the sliders to its ranges.
 $("modelSelect") && $("modelSelect").addEventListener("change", () => {
   const dev = importedDevices[activeIndex];
   if (!dev) return;
-  updateActiveDevice({ profile: $("modelSelect").value });
+  const key = $("modelSelect").value;
+  const m = DEVICE_MODELS[key];
+  updateActiveDevice({ profile: key, protocol: (m && m.protocol) || "auto" });
   loadSpeedInputs(dev);
+  loadProtocolInput(dev);
+  applyProtocolUi(dev);
+});
+$("protocolSelect") && $("protocolSelect").addEventListener("change", () => {
+  const dev = importedDevices[activeIndex];
+  if (!dev) return;
+  updateActiveDevice({ protocol: $("protocolSelect").value });
+  applyProtocolUi(dev);
 });
 
 function applyStatic() {
@@ -552,6 +629,12 @@ function applyStatic() {
   $("deviceNameLabel").textContent = t.device_name_label;
   $("modelLabel").textContent = t.model_label;
   $("modelNote").textContent = t.model_note;
+  $("protocolLabel").textContent = t.protocol_label;
+  $("protocolNote").textContent = t.protocol_note;
+  $("protocolSelect").options[0].textContent = t.protocol_auto;
+  $("protocolSelect").options[1].textContent = t.protocol_tuya;
+  $("protocolSelect").options[2].textContent = t.protocol_zydtech;
+  $("credZydtechNote").textContent = t.cred_zydtech;
   $("devicePickLabel").textContent = t.device_pick_label;
   $("deviceAddBtn").textContent = t.device_add;
   $("deviceRemoveBtn").textContent = t.device_remove;
@@ -842,7 +925,7 @@ function persistDevices() {
 }
 function ensureDevices() {
   if (!importedDevices.length) {
-    importedDevices = [{ device_name: "Scooter 1", local_key: "", device_id: "", uuid: "", profile: DEFAULT_MODEL }];
+    importedDevices = [{ device_name: "Scooter 1", local_key: "", device_id: "", uuid: "", profile: DEFAULT_MODEL, protocol: "auto" }];
     activeIndex = 0;
     persistDevices();
   }
@@ -866,6 +949,8 @@ function loadDeviceIntoForm(dev) {
   $("btNameInput").value = dev.bt_name || "";
   $("deviceName").textContent = dev.device_name || "";
   $("modelSelect").value = DEVICE_MODELS[dev.profile] ? dev.profile : DEFAULT_MODEL;
+  loadProtocolInput(dev);
+  applyProtocolUi(dev);
   loadSpeedInputs(dev);
   loadOfflineInput(dev);
 }
@@ -915,6 +1000,9 @@ function mergeImported(dev, i) {
   if (dev.bt_name) out.bt_name = dev.bt_name;
   if (dev.model) out.model = dev.model;
   if (dev.profile) out.profile = dev.profile;
+  if (dev.protocol) out.protocol = dev.protocol;
+  if (!out.profile) out.profile = DEFAULT_MODEL;
+  if (!out.protocol) out.protocol = "auto";
   if (dev.speeds && typeof dev.speeds === "object") out.speeds = dev.speeds;
   if (dev.ranges && typeof dev.ranges === "object") out.ranges = dev.ranges;
   if (Number.isFinite(Number(dev.offline_min))) out.offline_min = Number(dev.offline_min);
@@ -970,7 +1058,7 @@ $("deviceSelect").addEventListener("change", () => selectDevice(Number($("device
 
 $("deviceAddBtn").addEventListener("click", () => {
   ensureDevices();
-  importedDevices.push({ device_name: "Scooter " + (importedDevices.length + 1), local_key: "", device_id: "", uuid: "" });
+  importedDevices.push({ device_name: "Scooter " + (importedDevices.length + 1), local_key: "", device_id: "", uuid: "", profile: DEFAULT_MODEL, protocol: "auto" });
   activeIndex = importedDevices.length - 1;
   selectDevice(activeIndex);
   $("deviceNameInput").focus();
@@ -1255,7 +1343,6 @@ function refillFromLastDp() {
     const handlers = dpUi.get(id);
     if (handlers) for (const fn of handlers) fn(v);
     updateRideCard(id, v);
-    updatePanelSpeed(id, v);
     updateGear(id, v, undefined);
     updateLock(id, v, undefined);
     updateHeadlight(id, v, undefined);
@@ -1277,7 +1364,7 @@ function showDeviceState(dev) {
   currentCruise = null;
   currentStartMode = null;
   currentPanelUnit = null;
-  panelSpeedKmh = null;
+
   buildControls(deviceSpec);
   buildRideCards();
   buildModeButtons();
@@ -1752,6 +1839,52 @@ function buildManual() {
   fields.appendChild(queryBtn);
   fields.appendChild(dumpBtn);
   sec.appendChild(fields);
+
+  // Raw frame console for the AOVO/Zydtech protocol. It is intentionally
+  // Debug-only and always asks for confirmation like the other raw controls.
+  if (tuya && tuya.kind === "zydtech") {
+    const rawTitle = document.createElement("h3");
+    rawTitle.className = "sheet-section-title";
+    rawTitle.textContent = t.raw_title;
+    const rawHint = document.createElement("div");
+    rawHint.className = "tile-meta manual-hint";
+    rawHint.textContent = t.raw_hint;
+    const rawIn = document.createElement("input");
+    rawIn.type = "text";
+    rawIn.className = "control-num";
+    rawIn.placeholder = "ab 00 0a ...";
+    const rawTarget = document.createElement("select");
+    rawTarget.className = "control-select";
+    for (const [value, label] of [["data", t.raw_target_data], ["cmd", t.raw_target_cmd]]) {
+      const o = document.createElement("option");
+      o.value = value;
+      o.textContent = label;
+      rawTarget.appendChild(o);
+    }
+    const rawBtn = document.createElement("button");
+    rawBtn.className = "ghost";
+    rawBtn.textContent = t.raw_send;
+    rawBtn.disabled = !armed;
+    rawBtn.onclick = async () => {
+      if (!armed || !tuya || tuya.kind !== "zydtech") return;
+      const ok = await askConfirm(t.raw_title, rawIn.value);
+      if (!ok) return;
+      try {
+        await tuya.sendRaw(rawIn.value, rawTarget.value);
+        toast(t.sent);
+      } catch (e) {
+        toast("send failed: " + (e && e.message ? e.message : e));
+      }
+    };
+    const rawFields = document.createElement("div");
+    rawFields.className = "control-fields";
+    rawFields.appendChild(rawIn);
+    rawFields.appendChild(rawTarget);
+    rawFields.appendChild(rawBtn);
+    sec.appendChild(rawTitle);
+    sec.appendChild(rawHint);
+    sec.appendChild(rawFields);
+  }
   return sec;
 }
 
@@ -1820,7 +1953,6 @@ function onDp(dp) {
   if (handlers) for (const fn of handlers) fn(dp.value);
   addObservedTile(dp.id);
   updateRideCard(dp.id, dp.value);
-  updatePanelSpeed(dp.id, dp.value);
   updateGear(dp.id, dp.value, dp.type);
   updateLock(dp.id, dp.value, dp.type);
   updateHeadlight(dp.id, dp.value, dp.type);
@@ -1921,16 +2053,6 @@ function fmtDist(x, dec) {
   return x <= 0 ? "0" : x.toFixed(dec);
 }
 
-// The scooter's own panel speed (dp 2, km/h, 1:1). It is only used as a cap for
-// the distance-based GPS fallback; when the browser reports coords.speed we
-// always trust it, even if it reads above the panel.
-const PANEL_SPEED_DP = 2;
-let panelSpeedKmh = null;
-function updatePanelSpeed(id, v) {
-  if (id !== PANEL_SPEED_DP) return;
-  panelSpeedKmh = (typeof v === "number" && isFinite(v)) ? v : null;
-}
-
 // Fallback speed (only when coords.speed is null), mirroring pwa-geolocation:
 // speed from an averaged start point → the current fix, then the average of the
 // recent samples over a 30 s window.
@@ -2005,11 +2127,8 @@ const Geo = {
       this.speedSamples.push({ t: nowMs, v: vSample });
       this.speedSamples = this.speedSamples.filter(s => nowMs - s.t <= GEO_START_WINDOW);
       const avgV = this.speedSamples.reduce((s, x) => s + x.v, 0) / this.speedSamples.length;
-      let kmh = avgV * 3.6;
-      // Never exceed the scooter's own reported panel speed for a distance-based
-      // estimate; if it would, fall back to the panel speed.
-      if (panelSpeedKmh != null && kmh > panelSpeedKmh) kmh = panelSpeedKmh;
-      this.speedKmh = kmh;
+      // GPS speed is never gated by the scooter's own panel value.
+      this.speedKmh = avgV * 3.6;
     }
 
     if (this.speedKmh < 1) this.speedKmh = 0;
@@ -2120,8 +2239,11 @@ function gearLabel(v) {
 }
 
 function buildModeButtons() {
+  const zyd = effectiveProtocol(importedDevices[activeIndex]) === "zydtech";
   for (const b of MODE_BTNS) {
     const btn = $(b.id);
+    if (zyd && b.key === "walk") { btn.hidden = true; continue; }
+    btn.hidden = false;
     btn.textContent = "";
     const ic = document.createElement("span");
     ic.className = "mode-emoji";
@@ -2667,6 +2789,10 @@ const OPTIONAL_SERVICES = [
   "battery_service", "device_information",
   // Tuya BLE
   0x1910, 0xa201, 0xfd50, 0xfd51,
+  // AOVO / Zydtech (AovoPRO, 365Scooter)
+  0xf1f0, 0xf2f0,
+  "0000f1f0-0000-1000-8000-00805f9b34fb",
+  "0000f2f0-0000-1000-8000-00805f9b34fb",
   // common vendor / serial / DFU services
   0xfff0, 0xffe0, 0xffe5, 0xffe9, 0xffe1,
   0xfe95, 0xfe59, 0xfee7, 0xfeed,
@@ -2756,6 +2882,22 @@ async function maybeOfferNameFilter(name) {
   }
 }
 
+// Auto-detect by looking at the GATT services after connecting. This is a
+// read-only probe; the chosen adapter reuses the same GATT connection.
+async function detectProtocol(device) {
+  try {
+    const server = await device.gatt.connect();
+    const services = await server.getPrimaryServices();
+    const uuids = services.map(s => String(s.uuid).toLowerCase());
+    log("GATT services: " + (uuids.join(", ") || "(none)"));
+    if (uuids.some(u => u.includes("f1f0") || u.includes("f2f0"))) return "zydtech";
+    if (uuids.some(u => /a201|1910|fd50/.test(u))) return "tuya";
+  } catch (e) {
+    log("protocol detection failed: " + (e && e.message ? e.message : e));
+  }
+  return null;
+}
+
 connectBtn.onclick = async () => {
   if (tuya) {
     tuya.disconnect();
@@ -2770,16 +2912,10 @@ connectBtn.onclick = async () => {
     return;
   }
 
+  const dev = importedDevices[activeIndex] || {};
+  let proto = configuredProtocol(dev);
   const creds = loadCreds();
-  if (!creds.localKey || !creds.deviceId || !creds.uuid) {
-    setStatus(t.missing, "is-error");
-    openSettings();
-    return;
-  }
-  if (!Crypto.ex) {
-    setStatus(t.failed("crypto module not loaded"), "is-error");
-    return;
-  }
+
   if (!("bluetooth" in navigator)) {
     setStatus(t.bt_unsupported, "is-error");
     log("navigator.bluetooth is undefined (insecure context or unsupported browser)");
@@ -2794,26 +2930,48 @@ connectBtn.onclick = async () => {
     if (device.id) localStorage.setItem(LS_BTID, device.id);
     setStatus(t.status_selected(device.name || device.id), "is-busy");
 
-    tuya = new TuyaBLE(Crypto, {
-      onLog: log,
-      onDp,
-      onReady: () => {
-        setStatus(t.status_connected(device.name || device.id), "is-connected");
-        setConnected(true);
-        buildControls(deviceSpec); // enable the arm-switch / manual sender now we're connected
-        headlightSeen = false;     // re-check the headlight on the first dp-8 report of this session
-        nightSuggested = false;
-        renderLastSeenNote();      // we're live now — hide the offline snapshot note
-        // The scooter does not push its datapoints on its own, so ask for the
-        // full state once we're up; otherwise controls (headlight, lock, gear…)
-        // would stay "unknown" until the rider queries manually.
-        log("requesting scooter state after connect");
-        setTimeout(() => { if (tuya) tuya.requestStatus(); }, 400);
-        setTimeout(() => { if (tuya) tuya.requestStatus(); }, 1100);
-        maybeOfferNameFilter(device.name).catch(() => {});
-      },
-    });
+    if (proto === "auto") {
+      const found = await detectProtocol(device);
+      proto = found || modelProtocol(dev);
+      log("protocol: " + proto + (found ? " (detected)" : " (from model)"));
+    } else {
+      log("protocol: " + proto + " (selected)");
+    }
+
+    if (proto === "tuya") {
+      if (!creds.localKey || !creds.deviceId || !creds.uuid) {
+        setStatus(t.missing, "is-error");
+        try { device.gatt.disconnect(); } catch (_) {}
+        openSettings();
+        return;
+      }
+      if (!Crypto.ex) {
+        setStatus(t.failed("crypto module not loaded"), "is-error");
+        try { device.gatt.disconnect(); } catch (_) {}
+        return;
+      }
+    }
+
+    tuya = proto === "zydtech"
+      ? new ZydtechBLE({ onLog: log, onDp, onReady: onScooterReady })
+      : new TuyaBLE(Crypto, { onLog: log, onDp, onReady: onScooterReady });
     tuya.allowWrites = armed; // hard guard in the library mirrors the UI arm-switch
+
+    function onScooterReady() {
+      setStatus(t.status_connected(device.name || device.id), "is-connected");
+      setConnected(true);
+      buildControls(deviceSpec); // enable the arm-switch / manual sender now we're connected
+      headlightSeen = false;     // re-check the headlight on the first dp-8 report of this session
+      nightSuggested = false;
+      renderLastSeenNote();      // we're live now — hide the offline snapshot note
+      // The scooter does not push its datapoints on its own, so ask for the
+      // full state once we're up; otherwise controls (headlight, lock, gear…)
+      // would stay "unknown" until the rider queries manually.
+      log("requesting scooter state after connect");
+      setTimeout(() => { if (tuya) tuya.requestStatus(); }, 400);
+      setTimeout(() => { if (tuya) tuya.requestStatus(); }, 1100);
+      maybeOfferNameFilter(device.name).catch(() => {});
+    }
 
     device.addEventListener("gattserverdisconnected", () => {
       setStatus(t.status_disconnected, "");

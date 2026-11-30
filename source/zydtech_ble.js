@@ -1,0 +1,503 @@
+/**
+ * zydtech_ble.js — AOVO / Zydtech (keyless, 365Scooter) BLE protocol.
+ *
+ * This is a separate protocol from the Tuya BLE stack in `tuya_ble.js`. It is
+ * the protocol used by AOVO / ePowerFun / HobbyWing / Zydtech displays and by
+ * the 365Scooter and AovoPRO apps. It needs no key, pairing or app-layer
+ * encryption: the display exposes a transparent UART-like service and the app
+ * sends short MODBUS-CRC16 frames to it.
+ *
+ * Services / characteristics (16-bit form expanded with the Bluetooth base):
+ *   F1F0  data service
+ *     F1F1  app -> display (write)
+ *     F1F2  display -> app (notify)
+ *   F2F0  AT / command service (optional)
+ *     F2F1  app -> display (write, AT commands)
+ *     F2F2  display -> app (notify, text responses)
+ *
+ * Telemetry/response frames are 25 bytes and look like:
+ *   AB 00 19 01 02 30 ... <crcLo> <crcHi>
+ * where byte 0 is the address (AB on AOVO, AF on ePowerFun), byte 1 is the
+ * sub-address/type (0 = telemetry, 1 = settings), byte 2 is the total length,
+ * and the last two bytes are MODBUS CRC16 (low byte first). 0xA5 frames are
+ * the separate transport/UF command channel and do not use this CRC.
+ *
+ * This adapter exposes the same connect/sendDp/requestStatus/onDp surface as
+ * TuyaBLE, so the rest of the UI does not need to know which protocol is in
+ * use. Its wire fields are mapped onto the existing datapoint ids:
+ *   1 lock, 2 panel speed, 3 battery, 5 trip, 8 headlight, 11 panel units,
+ *   12 odometer, 13 cruise, 15 gear, 16 start mode, 18 temperature,
+ *   20 voltage, 101/102/103 speed limits.
+ *
+ * The protocol is documented from the AovoPRO APK and the community ZydDash
+ * notes; the debug raw-hex console exists so the exact frames can be verified
+ * against a live scooter without changing the UI.
+ */
+(function (global) {
+  "use strict";
+
+  const DATA_SERVICE = "0000f1f0-0000-1000-8000-00805f9b34fb";
+  const DATA_WRITE = "0000f1f1-0000-1000-8000-00805f9b34fb";
+  const DATA_NOTIFY = "0000f1f2-0000-1000-8000-00805f9b34fb";
+  const CMD_SERVICE = "0000f2f0-0000-1000-8000-00805f9b34fb";
+  const CMD_WRITE = "0000f2f1-0000-1000-8000-00805f9b34fb";
+  const CMD_NOTIFY = "0000f2f2-0000-1000-8000-00805f9b34fb";
+
+  // Frame constants from the AovoPRO library (Constant.java).
+  const HEAD_ESC = 0x01;
+  const HEAD_TRAN = 0xa5;
+  const HEAD_MONITOR = 0xab;
+  const HEAD_EPF = 0xaf;
+  const END_TRAN = 0x5a;
+  const MONITOR_HEADERS = new Set([HEAD_MONITOR, HEAD_EPF]);
+
+  const DT = { RAW: 0, BOOL: 1, VALUE: 2, STRING: 3, ENUM: 4, BITMAP: 5 };
+
+  function crc16(bytes) {
+    let crc = 0xffff;
+    for (let i = 0; i < bytes.length; i++) {
+      crc ^= bytes[i] & 0xff;
+      for (let b = 0; b < 8; b++) {
+        const tmp = crc & 1;
+        crc >>= 1;
+        if (tmp) crc ^= 0xa001;
+      }
+    }
+    return crc & 0xffff;
+  }
+
+  function hex(bytes) {
+    return Array.from(bytes, b => (b & 0xff).toString(16).padStart(2, "0")).join(" ");
+  }
+
+  function u16(bytes, off) {
+    return ((bytes[off] & 0xff) << 8) | (bytes[off + 1] & 0xff);
+  }
+
+  function s16(bytes, off) {
+    const v = u16(bytes, off);
+    return v >= 0x8000 ? v - 0x10000 : v;
+  }
+
+  function u24(bytes, off) {
+    return ((bytes[off] & 0xff) << 16) | ((bytes[off + 1] & 0xff) << 8) | (bytes[off + 2] & 0xff);
+  }
+
+  function parseHex(text) {
+    const clean = String(text || "")
+      .replace(/0x/gi, "")
+      .replace(/[^0-9a-f]/gi, "");
+    if (!clean || clean.length % 2) return null;
+    const out = new Uint8Array(clean.length / 2);
+    for (let i = 0; i < out.length; i++) out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+    return out;
+  }
+
+  function ZydtechBLE(handlers) {
+    this.kind = "zydtech";
+    this.protocol = "zydtech";
+    this.onLog = (handlers && handlers.onLog) || function () {};
+    this.onDp = (handlers && handlers.onDp) || function () {};
+    this.onReady = (handlers && handlers.onReady) || function () {};
+
+    this.device = null;
+    this.server = null;
+    this.dataWriteChar = null;
+    this.dataNotifyChar = null;
+    this.cmdWriteChar = null;
+    this.cmdNotifyChar = null;
+
+    // Datapoints are the only BLE messages that can change the scooter.
+    this.allowWrites = false;
+
+    this.connected = false;
+    // Address byte to use when writing. The display reports its own address in
+    // every monitor frame (0xAB on AOVO, 0xAF on ePowerFun), so adopt it rather
+    // than assuming a vendor.
+    this.head = HEAD_MONITOR;
+    this._rx = new Uint8Array(0);
+    this._rxText = "";
+    this._last = new Map();
+    this._lastFrame = "";
+    this._lastLogAt = 0;
+    this._keepTimer = null;
+    this._keepBusy = false;
+    this._lastTelemetryAt = 0;
+
+    // Last values we know, needed because every control write is a complete
+    // 10-byte state frame (the display has no per-field writable register).
+    this.state = {
+      gear: 1,
+      light: false,
+      atmosphere: false,
+      cruise: false,
+      boot: false,
+      metric: false,
+      lock: false,
+      limitCruise: 3,
+      limit1: 15,
+      limit2: 24,
+      limit3: 31,
+    };
+
+    this._onDataNotify = this._onDataNotify.bind(this);
+    this._onCmdNotify = this._onCmdNotify.bind(this);
+  }
+
+  ZydtechBLE.SERVICE_UUIDS = [DATA_SERVICE, CMD_SERVICE];
+  ZydtechBLE.DATA_SERVICE = DATA_SERVICE;
+  ZydtechBLE.DATA_WRITE = DATA_WRITE;
+  ZydtechBLE.DATA_NOTIFY = DATA_NOTIFY;
+  ZydtechBLE.CMD_SERVICE = CMD_SERVICE;
+  ZydtechBLE.CMD_WRITE = CMD_WRITE;
+  ZydtechBLE.CMD_NOTIFY = CMD_NOTIFY;
+  ZydtechBLE.DT = DT;
+  ZydtechBLE.hex = hex;
+  ZydtechBLE.crc16 = crc16;
+
+  ZydtechBLE.prototype.log = function (msg) { this.onLog(msg); };
+
+  /* ---- GATT ---- */
+  ZydtechBLE.prototype._service = async function (uuid, short) {
+    try { return await this.server.getPrimaryService(uuid); }
+    catch (_) {}
+    try {
+      const all = await this.server.getPrimaryServices();
+      return all.find(s => String(s.uuid).toLowerCase().includes(short)) || null;
+    } catch (_) { return null; }
+  };
+
+  ZydtechBLE.prototype.connect = async function (device) {
+    this.device = device;
+    this.log("connecting to AOVO/Zydtech GATT…");
+    this.server = await device.gatt.connect();
+
+    let services = [];
+    try { services = await this.server.getPrimaryServices(); } catch (_) {}
+    this.log("services seen (" + services.length + "): " +
+      (services.map(s => String(s.uuid)).join(", ") || "(none)"));
+
+    const dataSvc = await this._service(DATA_SERVICE, "f1f0");
+    if (!dataSvc) throw new Error("AOVO/Zydtech data service F1F0 not found");
+    try { this.dataWriteChar = await dataSvc.getCharacteristic(DATA_WRITE); }
+    catch (_) { this.dataWriteChar = (await dataSvc.getCharacteristics()).find(c => String(c.uuid).toLowerCase().includes("f1f1")); }
+    try { this.dataNotifyChar = await dataSvc.getCharacteristic(DATA_NOTIFY); }
+    catch (_) { this.dataNotifyChar = (await dataSvc.getCharacteristics()).find(c => String(c.uuid).toLowerCase().includes("f1f2")); }
+    if (!this.dataWriteChar || !this.dataNotifyChar) {
+      throw new Error("AOVO/Zydtech F1F1/F1F2 characteristics not found (write=" +
+        (this.dataWriteChar ? this.dataWriteChar.uuid : "none") + ", notify=" +
+        (this.dataNotifyChar ? this.dataNotifyChar.uuid : "none") + ")");
+    }
+
+    this.log("data write=" + this.dataWriteChar.uuid + "  notify=" + this.dataNotifyChar.uuid);
+    await this.dataNotifyChar.startNotifications();
+    this.dataNotifyChar.addEventListener("characteristicvaluechanged", this._onDataNotify);
+
+    // The AT/command channel is optional. Some displays require an AT+PWD
+    // handshake; the AOVO/365Scooter firmware does not, but subscribing lets
+    // the Debug console send and observe AT commands without extra plumbing.
+    const cmdSvc = await this._service(CMD_SERVICE, "f2f0");
+    if (cmdSvc) {
+      try { this.cmdWriteChar = await cmdSvc.getCharacteristic(CMD_WRITE); } catch (_) {}
+      try { this.cmdNotifyChar = await cmdSvc.getCharacteristic(CMD_NOTIFY); } catch (_) {}
+      if (this.cmdNotifyChar) {
+        try {
+          await this.cmdNotifyChar.startNotifications();
+          this.cmdNotifyChar.addEventListener("characteristicvaluechanged", this._onCmdNotify);
+          this.log("command notify=" + this.cmdNotifyChar.uuid + "  write=" +
+            (this.cmdWriteChar ? this.cmdWriteChar.uuid : "none"));
+        } catch (e) {
+          this.log("command notify unavailable: " + (e && e.message));
+        }
+      }
+    } else {
+      this.log("command service F2F0 not present (not needed for telemetry)");
+    }
+
+    this.connected = true;
+    this.log("notifications started; requesting telemetry");
+    // A burst is a handful of notifications, not a continuous stream, so ask
+    // for a fresh burst a few times per second while connected.
+    this._keepTimer = setInterval(() => this._keepAlive(), 250);
+    await this.requestStatus();
+    this.onReady();
+  };
+
+  ZydtechBLE.prototype.disconnect = function () {
+    this.connected = false;
+    if (this._keepTimer) { clearInterval(this._keepTimer); this._keepTimer = null; }
+    try { this.dataNotifyChar && this.dataNotifyChar.removeEventListener("characteristicvaluechanged", this._onDataNotify); } catch (_) {}
+    try { this.cmdNotifyChar && this.cmdNotifyChar.removeEventListener("characteristicvaluechanged", this._onCmdNotify); } catch (_) {}
+    try { this.device && this.device.gatt.connected && this.device.gatt.disconnect(); } catch (_) {}
+  };
+
+  /* ---- transport ---- */
+  ZydtechBLE.prototype._write = async function (char, bytes, label) {
+    if (!char) throw new Error((label || "characteristic") + " not available");
+    try {
+      if (char.properties && char.properties.writeWithoutResponse && char.writeValueWithoutResponse) {
+        await char.writeValueWithoutResponse(bytes);
+      } else if (char.writeValueWithResponse) {
+        await char.writeValueWithResponse(bytes);
+      } else {
+        await char.writeValue(bytes);
+      }
+      return true;
+    } catch (e) {
+      this.log((label || "write") + " failed: " + (e && e.message ? e.message : e));
+      throw e;
+    }
+  };
+
+  ZydtechBLE.prototype._writeData = function (bytes) {
+    return this._write(this.dataWriteChar, bytes, "data write");
+  };
+
+  // The display answers any write on F1F1 with a burst of telemetry/config
+  // notifications. 0xAA is the community-documented "send me a burst" probe
+  // (ZydDash) and does not change any scooter setting, so it is also used to
+  // keep the stream alive when the burst stops.
+  ZydtechBLE.prototype.requestStatus = async function () {
+    try { await this._writeData(Uint8Array.of(0xaa)); }
+    catch (_) {}
+  };
+
+  ZydtechBLE.prototype._keepAlive = function () {
+    if (!this.connected || this._keepBusy) return;
+    if (Date.now() - this._lastTelemetryAt < 400) return;
+    this._keepBusy = true;
+    this._writeData(Uint8Array.of(0xaa))
+      .catch(() => {})
+      .finally(() => { this._keepBusy = false; });
+  };
+
+  ZydtechBLE.prototype._onDataNotify = function (event) {
+    const v = event.target.value;
+    const bytes = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+    this._append(bytes);
+    this._parseRx();
+  };
+
+  ZydtechBLE.prototype._onCmdNotify = function (event) {
+    const v = event.target.value;
+    const bytes = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+    try {
+      this._rxText += new TextDecoder().decode(bytes);
+      let i;
+      while ((i = this._rxText.indexOf("\n")) >= 0) {
+        const line = this._rxText.slice(0, i).trim();
+        this._rxText = this._rxText.slice(i + 1);
+        if (line) this.log("← aovo cmd: " + line);
+      }
+      if (this._rxText.length > 4096) this._rxText = this._rxText.slice(-1024);
+    } catch (_) {}
+    this.log("← aovo cmd raw: " + hex(bytes));
+  };
+
+  ZydtechBLE.prototype._append = function (bytes) {
+    const next = new Uint8Array(this._rx.length + bytes.length);
+    next.set(this._rx, 0);
+    next.set(bytes, this._rx.length);
+    this._rx = next;
+  };
+
+  ZydtechBLE.prototype._parseRx = function () {
+    let off = 0;
+    const buf = this._rx;
+    while (off < buf.length) {
+      const head = buf[off];
+
+      // 0xA5 transport/UF frames are 8 bytes ending in 0x5A and have no CRC.
+      // We do not need them, but they must not be mistaken for a 25-byte
+      // monitor frame (their byte 2 is 0xFF/0xFD, not a length).
+      if (head === HEAD_TRAN) {
+        let end = -1;
+        for (let i = off + 1; i < Math.min(buf.length, off + 32); i++) {
+          if (buf[i] === END_TRAN) { end = i; break; }
+        }
+        if (end < 0) break; // wait for the rest of the frame
+        off = end + 1;
+        continue;
+      }
+
+      // 0x01 controller/ESC frames have a different layout. Skip the head and
+      // resynchronise; the display's monitor frames are what this app needs.
+      if (head === HEAD_ESC) { off++; continue; }
+
+      if (!MONITOR_HEADERS.has(head)) { off++; continue; }
+
+      if (buf.length - off < 3) break;
+      const len = buf[off + 2];
+      if (len < 4 || len > 64) { off++; continue; }
+      if (buf.length - off < len) break;
+
+      const frame = buf.slice(off, off + len);
+      off += len;
+      this._parseFrame(frame);
+    }
+    this._rx = buf.slice(off);
+  };
+
+  ZydtechBLE.prototype._parseFrame = function (frame) {
+    if (frame.length < 5) return;
+    if (MONITOR_HEADERS.has(frame[0])) this.head = frame[0];
+
+    // Log a single changed frame at most once a second; the burst repeats the
+    // same two packets many times and would otherwise drown the diagnostics.
+    const now = Date.now();
+    const raw = hex(frame);
+    if (raw !== this._lastFrame || now - this._lastLogAt > 1000) {
+      this._lastFrame = raw;
+      this._lastLogAt = now;
+      this.log("← aovo " + raw);
+    }
+
+    const want = (frame[frame.length - 2] & 0xff) | ((frame[frame.length - 1] & 0xff) << 8);
+    const got = crc16(frame.subarray(0, frame.length - 2));
+    if (want !== got) {
+      this.log("aovo CRC mismatch: got " + got.toString(16) + " expected " + want.toString(16));
+      return; // do not trust a frame with a bad checksum
+    }
+
+    const type = frame[1];
+    if (type === 0) this._parseTelemetry(frame);
+    else if (type === 1) this._parseConfig(frame);
+    // Other types are controller responses / echoes; ignore.
+  };
+
+  ZydtechBLE.prototype._parseTelemetry = function (b) {
+    if (b.length < 25) return;
+    this._lastTelemetryAt = Date.now();
+
+    // The wire reports a 0-based gear (0 = Eco, 1 = D, 2 = S); the PWA's dp 15
+    // and the control frame use 1-based values (1 = Eco, 2 = D, 3 = S).
+    const gear = (b[4] & 0xff) + 1;
+    const battery = b[5] & 0xff;
+    const speed = Math.max(u16(b, 6), u16(b, 8)) / 1000; // km/h
+    const voltage = u16(b, 10) / 10;                     // V
+    const current = s16(b, 12) / 100;                    // A (ZydDash: 0.01 A)
+    const escTemp = (b[14] << 24) >> 24;                 // °C, signed
+    const tripTenths = u16(b, 16);                       // 0.1 km
+    const totalTenths = u24(b, 18);                      // 0.1 km
+    const reg = u16(b, 21);                              // status flags
+
+    this.state.gear = gear;
+    this.state.lock = !!(reg & (1 << 11));
+    this.state.light = !!(reg & (1 << 2));
+    this.state.atmosphere = !!(reg & (1 << 15));
+    this.state.cruise = !!(reg & (1 << 9));
+    this.state.boot = !!(reg & (1 << 5));
+    this.state.metric = !!(reg & (1 << 6));
+
+    this._emit(15, DT.ENUM, gear);
+    this._emit(3, DT.VALUE, battery);
+    this._emit(2, DT.VALUE, Math.round(speed));       // km/h, UI dp 2 scale
+    this._emit(20, DT.VALUE, Math.round(voltage * 100)); // V * 100, UI dp 20 scale
+    this._emit(18, DT.VALUE, escTemp * 10);           // °C * 10, UI dp 18 scale
+    this._emit(12, DT.VALUE, totalTenths);            // 0.1 km, UI dp 12 scale
+    this._emit(5, DT.VALUE, tripTenths);              // 0.1 km, UI dp 5 scale
+    this._emit(1, DT.BOOL, this.state.lock ? 1 : 0);
+    this._emit(8, DT.BOOL, this.state.light ? 1 : 0);
+    this._emit(11, DT.BOOL, this.state.metric ? 1 : 0);
+    this._emit(13, DT.BOOL, this.state.cruise ? 1 : 0);
+    this._emit(16, DT.ENUM, this.state.boot ? 1 : 0);
+
+    this._telemetry = { gear, battery, speed, voltage, current, escTemp, tripTenths, totalTenths, reg };
+  };
+
+  ZydtechBLE.prototype._parseConfig = function (b) {
+    if (b.length < 7) return;
+    // Packet type 1: byte 3 is the fixed control value (0x03); bytes 4-6 are
+    // the per-gear speed limits in km/h.
+    this.state.limitCruise = b[3] & 0xff;
+    this.state.limit1 = b[4] & 0xff;
+    this.state.limit2 = b[5] & 0xff;
+    this.state.limit3 = b[6] & 0xff;
+    this._emit(101, DT.VALUE, this.state.limit1);
+    this._emit(102, DT.VALUE, this.state.limit2);
+    this._emit(103, DT.VALUE, this.state.limit3);
+  };
+
+  ZydtechBLE.prototype._emit = function (id, type, value) {
+    const prev = this._last.get(id);
+    if (prev !== undefined && Object.is(prev, value)) return;
+    this._last.set(id, value);
+    this.onDp({ id, type, value });
+  };
+
+  /* ---- app-facing control surface ---- */
+  ZydtechBLE.prototype.sendDp = function (id, type, value) {
+    if (!this.allowWrites) throw new Error("sending is disabled (arm-switch is off)");
+    const n = Number(value);
+    switch (Number(id)) {
+      case 1: this.state.lock = !!(value === true || n); break;
+      case 8: this.state.light = !!(value === true || n); break;
+      case 13: this.state.cruise = !!(value === true || n); break;
+      case 15:
+        if (!Number.isFinite(n) || n < 1 || n > 3) {
+          throw new Error("this scooter has three gears (Eco/D/S); Walk is not supported");
+        }
+        // AovoPRO stores the gear as a 0-based UI index but writes it as
+        // nowGear + 1, so the control frame carries 1/2/3. Keep the same
+        // 1-based convention as the telemetry mapping above.
+        this.state.gear = Math.round(n);
+        break;
+      case 16: this.state.boot = !!n; break;
+      case 11: this.state.metric = !!n; break;
+      case 101: this.state.limit1 = Math.max(0, Math.min(255, n)); break;
+      case 102: this.state.limit2 = Math.max(0, Math.min(255, n)); break;
+      case 103: this.state.limit3 = Math.max(0, Math.min(255, n)); break;
+      default:
+        throw new Error("datapoint " + id + " is not supported by the AOVO/Zydtech protocol");
+    }
+    this._sendMonitor();
+    return true;
+  };
+
+  ZydtechBLE.prototype._sendMonitor = function () {
+    const s = this.state;
+    const p = new Uint8Array(10);
+    p[0] = this.head;
+    p[1] = 0x00;
+    p[2] = 0x0a;
+    p[3] = ((s.gear & 0x03)) |
+      (s.light ? 0x04 : 0) |
+      (s.atmosphere ? 0x08 : 0) |
+      (s.cruise ? 0x10 : 0) |
+      (s.boot ? 0x20 : 0) |
+      (s.metric ? 0x40 : 0) |
+      (s.lock ? 0x80 : 0);
+    p[4] = s.limitCruise & 0xff;
+    p[5] = s.limit1 & 0xff;
+    p[6] = s.limit2 & 0xff;
+    p[7] = s.limit3 & 0xff;
+    const crc = crc16(p.subarray(0, 8));
+    p[8] = crc & 0xff;
+    p[9] = (crc >> 8) & 0xff;
+    this.log("→ aovo " + hex(p));
+    this._writeData(p).catch(() => {});
+  };
+
+  // Debug raw console: hex bytes to the data channel, or a literal AT command
+  // to the F2F1 command channel.
+  ZydtechBLE.prototype.sendRaw = async function (text, target) {
+    if (!this.allowWrites) throw new Error("sending is disabled (arm-switch is off)");
+    if (target === "cmd") {
+      if (!this.cmdWriteChar) throw new Error("F2F1 command characteristic not available");
+      const bytes = typeof text === "string" && /^AT/i.test(text)
+        ? new TextEncoder().encode(text)
+        : parseHex(text);
+      if (!bytes || !bytes.length) throw new Error("enter hex bytes or an AT command");
+      this.log("→ aovo cmd " + (typeof text === "string" && /^AT/i.test(text) ? text : hex(bytes)));
+      await this._write(this.cmdWriteChar, bytes, "command write");
+      return;
+    }
+    const bytes = parseHex(text);
+    if (!bytes || !bytes.length) throw new Error("enter hex bytes");
+    this.log("→ aovo raw " + hex(bytes));
+    await this._writeData(bytes);
+  };
+
+  ZydtechBLE.parseHex = parseHex;
+  global.ZydtechBLE = ZydtechBLE;
+})(window);
