@@ -48,8 +48,10 @@
   const HEAD_TRAN = 0xa5;
   const HEAD_MONITOR = 0xab;
   const HEAD_EPF = 0xaf;
+  // This SN_ scooter reports address 0xAC (the AOVO custom-head setting).
+  const HEAD_AOVO = 0xac;
   const END_TRAN = 0x5a;
-  const MONITOR_HEADERS = new Set([HEAD_MONITOR, HEAD_EPF]);
+  const MONITOR_HEADERS = new Set([HEAD_MONITOR, HEAD_EPF, HEAD_AOVO]);
 
   const DT = { RAW: 0, BOOL: 1, VALUE: 2, STRING: 3, ENUM: 4, BITMAP: 5 };
 
@@ -118,9 +120,6 @@
     this._rx = new Uint8Array(0);
     this._rxText = "";
     this._last = new Map();
-    this._lastFrame = "";
-    this._lastNotifyRaw = "";
-    this._lastNotifyAt = 0;
     this._lastLogAt = 0;
     this._keepTimer = null;
     this._keepBusy = false;
@@ -250,9 +249,12 @@
   };
 
   /* ---- transport ---- */
-  ZydtechBLE.prototype._write = async function (char, bytes, label) {
-    if (!char) throw new Error((label || "characteristic") + " not available");
-    try {
+  ZydtechBLE.prototype._write = function (char, bytes, label) {
+    if (!char) return Promise.reject(new Error((label || "characteristic") + " not available"));
+    // Web Bluetooth allows only one GATT operation at a time. Queue writes so
+    // a control frame cannot collide with the telemetry keep-alive.
+    if (!this._writeChain) this._writeChain = Promise.resolve();
+    const run = this._writeChain.then(async () => {
       // AovoPRO writes data with a request/response write (Nordic's writeType
       // 2 = WRITE_TYPE_DEFAULT). Prefer that when the characteristic allows
       // it; some firmware ignores write-without-response on F1F1.
@@ -265,10 +267,12 @@
         await char.writeValue(bytes);
       }
       return true;
-    } catch (e) {
+    });
+    this._writeChain = run.catch(() => {});
+    return run.catch(e => {
       this.log((label || "write") + " failed: " + (e && e.message ? e.message : e));
       throw e;
-    }
+    });
   };
 
   ZydtechBLE.prototype._writeData = function (bytes) {
@@ -321,15 +325,6 @@
   ZydtechBLE.prototype._onDataNotify = function (event) {
     const v = event.target.value;
     const bytes = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
-    // Raw notification log (throttled) so a unexpected/unknown frame layout is
-    // still visible in Debug even when the parser cannot make sense of it.
-    const raw = hex(bytes);
-    const now = Date.now();
-    if (raw !== this._lastNotifyRaw || now - this._lastNotifyAt > 1000) {
-      this._lastNotifyRaw = raw;
-      this._lastNotifyAt = now;
-      this.log("← aovo notify " + raw);
-    }
     this._append(bytes);
     this._parseRx();
   };
@@ -382,9 +377,10 @@
 
       if (!MONITOR_HEADERS.has(head)) { off++; continue; }
 
-      if (buf.length - off < 3) break;
-      const len = buf[off + 2];
-      if (len < 4 || len > 64) { off++; continue; }
+      // Telemetry and config frames are always 25 bytes. Vendor firmware
+      // differs in byte 2: AB/AF put the length (0x19) there, while this AC
+      // firmware puts 0x00. Trust the CRC, not that byte.
+      const len = 25;
       if (buf.length - off < len) break;
 
       const frame = buf.slice(off, off + len);
@@ -398,14 +394,12 @@
     if (frame.length < 5) return;
     if (MONITOR_HEADERS.has(frame[0])) this.head = frame[0];
 
-    // Log a single changed frame at most once a second; the burst repeats the
-    // same two packets many times and would otherwise drown the diagnostics.
+    // The display streams two alternating frames ~10x/second; log at most one
+    // per second so the diagnostics stay readable.
     const now = Date.now();
-    const raw = hex(frame);
-    if (raw !== this._lastFrame || now - this._lastLogAt > 1000) {
-      this._lastFrame = raw;
+    if (now - this._lastLogAt > 1000) {
       this._lastLogAt = now;
-      this.log("← aovo " + raw);
+      this.log("← aovo " + hex(frame));
     }
 
     const want = (frame[frame.length - 2] & 0xff) | ((frame[frame.length - 1] & 0xff) << 8);
