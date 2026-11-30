@@ -214,6 +214,20 @@
       this.log("command service F2F0 not present (not needed for telemetry)");
     }
 
+    // AovoPRO performs the AT+PWD handshake before it starts the monitor
+    // stream. The docs call it a placebo, but sending it is harmless and some
+    // firmware waits for it, so do it when the AT channel is present.
+    if (this.cmdWriteChar) {
+      try {
+        this.log("→ aovo AT+PWD[123456]");
+        await this._write(this.cmdWriteChar,
+          new TextEncoder().encode("AT+PWD[123456]"), "AT+PWD");
+        await new Promise(resolve => setTimeout(resolve, 150));
+      } catch (e) {
+        this.log("AT handshake failed (continuing): " + (e && e.message ? e.message : e));
+      }
+    }
+
     this.connected = true;
     this.log("notifications started; requesting telemetry");
     // A burst is a handful of notifications, not a continuous stream, so ask

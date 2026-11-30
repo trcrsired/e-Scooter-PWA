@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.39";
+const APP_VERSION = "0.7.40";
 
 // -------------------------
 // 1. Localization dictionary
@@ -2239,7 +2239,7 @@ function gearLabel(v) {
 }
 
 function buildModeButtons() {
-  const zyd = effectiveProtocol(importedDevices[activeIndex]) === "zydtech";
+  const zyd = connectedProtocol === "zydtech";
   for (const b of MODE_BTNS) {
     const btn = $(b.id);
     if (zyd && b.key === "walk") { btn.hidden = true; continue; }
@@ -2255,6 +2255,10 @@ function buildModeButtons() {
     btn.classList.toggle("is-active", b.key === currentGear);
     btn.onclick = () => onModeClick(b);
   }
+  // The CSS grid has four columns; shrink it when Walk is hidden so the three
+  // remaining modes fill the row instead of leaving an empty gap.
+  const seg = $("modeSeg");
+  if (seg) seg.style.gridTemplateColumns = "repeat(" + (zyd ? 3 : 4) + ", 1fr)";
 }
 function onModeClick(b) {
   if (!tuya) { toast(t.status_disconnected); return; }
@@ -2780,6 +2784,10 @@ $("langSelect").addEventListener("change", () => setLang($("langSelect").value))
 // 9. BLE session
 // -------------------------
 let tuya = null;
+// Protocol that is actually connected right now. The mode buttons follow this,
+// not the saved profile, so Walk stays available on a Tuya scooter even if a
+// keyless model is selected for another profile.
+let connectedProtocol = null;
 
 const OPTIONAL_SERVICES = [
   ...TuyaBLE.SERVICE_UUIDS,
@@ -2827,11 +2835,17 @@ function nameMatchesFilter(d, want) {
   return !want || String(d.name || "").toLowerCase().startsWith(want.toLowerCase());
 }
 
+const LS_BT_GRANT = "escooter.bt_grant";
 async function acquireDevice() {
   const remembered = localStorage.getItem(LS_BTID) || "";
   const want = btNameFilter();
   const canGet = typeof navigator.bluetooth.getDevices === "function";
-  if (remembered && canGet) {
+  // After an update, optional service permissions may be stale (the browser
+  // caches them per device). Open the chooser once so the new services, e.g.
+  // AOVO F1F0/F2F0, are granted.
+  const grantStale = localStorage.getItem(LS_BT_GRANT) !== APP_VERSION;
+  if (grantStale) log("new app version: opening the Bluetooth chooser to refresh service permissions");
+  if (remembered && canGet && !grantStale) {
     try {
       const known = await navigator.bluetooth.getDevices();
       let found = known.find(d => d.id === remembered) || null;
@@ -2857,7 +2871,9 @@ async function acquireDevice() {
   } else {
     opts.acceptAllDevices = true;
   }
-  return navigator.bluetooth.requestDevice(opts);
+  const device = await navigator.bluetooth.requestDevice(opts);
+  localStorage.setItem(LS_BT_GRANT, APP_VERSION);
+  return device;
 }
 
 // After connecting, offer to remember the advertised device name as this
@@ -2958,9 +2974,11 @@ connectBtn.onclick = async () => {
     tuya.allowWrites = armed; // hard guard in the library mirrors the UI arm-switch
 
     function onScooterReady() {
+      connectedProtocol = proto;
       setStatus(t.status_connected(device.name || device.id), "is-connected");
       setConnected(true);
       buildControls(deviceSpec); // enable the arm-switch / manual sender now we're connected
+      buildModeButtons();        // hide Walk only for the keyless three-gear scooter
       headlightSeen = false;     // re-check the headlight on the first dp-8 report of this session
       nightSuggested = false;
       renderLastSeenNote();      // we're live now — hide the offline snapshot note
@@ -2977,7 +2995,9 @@ connectBtn.onclick = async () => {
       setStatus(t.status_disconnected, "");
       setConnected(false);
       tuya = null;
+      connectedProtocol = null;
       buildControls(deviceSpec);
+      buildModeButtons();
       refillFromLastDp();          // keep showing the values we last received
       saveLastSeenNow();
       lastSeenAt = lastDpAt || lastSeenAt;
@@ -3000,6 +3020,8 @@ connectBtn.onclick = async () => {
     }
     setConnected(false);
     tuya = null;
+    connectedProtocol = null;
+    buildModeButtons();
   }
 };
 
