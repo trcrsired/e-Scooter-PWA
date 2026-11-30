@@ -365,17 +365,21 @@
     while (off < buf.length) {
       const head = buf[off];
 
-      // Replies to our MODBUS 0x03 register read: 01 03 <count> <data…> <crc>.
+      // Replies to our MODBUS 0x03 register read:
+      //   01 03 <startAddrHi> <startAddrLo> <byteCount> <data…> <crcLo> <crcHi>
+      // The two address bytes are repeated in the reply, so the byte count is
+      // at offset 4 and the data starts at offset 5.
       if (head === HEAD_ESC && this._pendingRead) {
-        if (buf.length - off < 5) break;
-        const count = buf[off + 2];
-        const total = 5 + count;
+        if (buf.length - off < 7) break;
+        const count = buf[off + 4];
+        const total = 7 + count;
         if (buf.length - off < total) break;
         const frame = buf.slice(off, off + total);
         const want = (frame[total - 2] & 0xff) | ((frame[total - 1] & 0xff) << 8);
         if (crc16(frame.subarray(0, total - 2)) === want) {
+          this.log("← aovo esc " + hex(frame));
           const regs = [];
-          for (let i = 0; i + 1 < count; i += 2) regs.push(u16(frame, 3 + i));
+          for (let i = 0; i + 1 < count; i += 2) regs.push(u16(frame, 5 + i));
           const pending = this._pendingRead;
           this._pendingRead = null;
           if (pending) pending.resolve(regs);
