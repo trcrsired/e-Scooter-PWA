@@ -513,7 +513,9 @@
     p[0] = this.head;
     p[1] = 0x00;
     p[2] = 0x0a;
-    p[3] = ((s.gear & 0x03)) |
+    // Control frames carry a 0-based gear (0=Eco, 1=D, 2=S); telemetry also
+    // reports 0-based but the UI/dp 15 uses 1-based values.
+    p[3] = ((Math.max(1, Math.min(3, s.gear)) - 1) & 0x03) |
       (s.light ? 0x04 : 0) |
       (s.atmosphere ? 0x08 : 0) |
       (s.cruise ? 0x10 : 0) |
