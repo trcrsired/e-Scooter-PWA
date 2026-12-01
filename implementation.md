@@ -76,7 +76,13 @@ to hide it again; the choice is remembered in `localStorage`):
   display unit (**km/h**, **mph** or **m/s**). Tracking is manual: press
   **Start tracking**. The scooter's own read-outs (panel speed, battery, voltage,
   temp, the lifetime odometer — dp 12, raw ÷ 10 = km — and the scooter's own
-  trip distance dp 5 and trip time dp 6) are shown as cards. A **mode selector**
+  trip distance dp 5 and trip time dp 6) are shown as cards. Two extra cards
+  estimate **remaining range** and **remaining time**: the range uses the
+  per-profile Eco full-charge distance (default 30 km; the AOVO S9 comes in
+  20/30/40 km versions and S9 Max more), blends the reported battery percentage
+  (70%) with a 10S voltage curve (30%), divides by the gear factor (D 1.4,
+  S 2, Walk = Eco) and reserves 10% (a further 5% when the headlight is on).
+  The time is range ÷ the gear's top speed × 1.1. A **mode selector**
   (🚶 Walk / 🍃 Eco / 🛴 行驶 / ⚡ 运动) shows
   the current ride mode from the gear datapoint (dp 15) and lets you switch it
   (**sent immediately, no confirmation gate** — switching gear is a routine,
@@ -93,10 +99,13 @@ to hide it again; the choice is remembered in `localStorage`):
   (the control frame has no Walk position) and off for Tuya. A **lock toggle** (dp 1 — the scooter's
   lock boolean, shown as 🔒 Locked / 🔓 Unlocked), a **headlight toggle**
   (dp 8, 💡 On / 🔌 Off) and a **Cruise** toggle (dp 13 — see *Datapoint
-  notes*) sit side by side right under the hero. When the app
-  first receives the headlight state and it is **night (18:00–06:00 local
-  time)** with the light off, it suggests turning it on (a toast plus a pulsing
-  glow on the button, once per session). Below them, a **Scooter controls**
+  notes*) sit side by side right under the hero. When it is **night
+  (18:00–06:00 local time)** and the headlight is not known to be on, the app
+  suggests turning it on (a toast plus a pulsing glow on the button): on the
+  first dp-8 report, on connect after the first telemetry, and when the lock
+  goes from locked to unlocked. A 60 s cooldown avoids double nagging, and a
+  per-profile **Night light reminder** toggle (default on) disables it. Below
+  them, a **Scooter controls**
   panel holds the **start mode** selector (dp 16) and the **panel units**
   switch (dp 11 — the speed unit on the scooter's *own* display, `0` = km/h,
   `1` = mph, independent of the app's unit); both send directly and verify the

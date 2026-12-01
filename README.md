@@ -17,7 +17,10 @@ scooter's datapoints.
   time and your live GPS coordinates (📍 lat, lon) when tracking, unit toggle
   (**km/h · mph · m/s**) and live scooter read-outs (panel speed, battery,
   voltage, temperature, total distance, plus the scooter's own **trip
-  distance** dp 5 and **trip time** dp 6). Speed comes from the browser
+  distance** dp 5 and **trip time** dp 6). Two estimates are added: **remaining
+  range** and **remaining time**, from the battery percentage blended with
+  voltage, the active gear and the headlight state, with a 10% reserve (plus 5%
+  when the light is on). Speed comes from the browser
   Geolocation API's own `coords.speed` (GNSS doppler) when available; otherwise
   it is estimated from position over a 30 s window. The scooter's panel speed
   (dp 2) is shown separately and never gates the GPS speed.
@@ -37,8 +40,9 @@ scooter's datapoints.
   profile; it is on by default for the keyless three-gear scooter and off for
   the keyed one.
 - **Lock & headlight** — 🔒 Locked / 🔓 Unlocked (dp 1) and 💡 On / 🔌 Off
-  (dp 8) right on the Ride dashboard; it nags you to switch the headlight on
-  when you connect after dark (18:00–06:00).
+  (dp 8) right on the Ride dashboard. A **Night light reminder** toggle per
+  profile uses the phone's local time to suggest the headlight when you connect
+  or unlock between 18:00 and 06:00; it is on by default.
 - **Cruise control** — a toggle for dp 13 on the Ride dashboard. dp 13 is the
   confirmed cruise-control enable setting. A collapsible "How cruise control
   works" note below the toggles explains the official procedure: hold the

@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.71";
+const APP_VERSION = "0.7.72";
 
 // -------------------------
 // 1. Localization dictionary
@@ -90,6 +90,8 @@ const i18n = {
     batt: "Battery",
     volt: "Voltage",
     temp: "Temp",
+    est_range: "Estimated range",
+    est_time: "Estimated time",
     odo: "Odometer",
     panel_speed: "Scooter speed",
     scooter_trip: "Scooter trip",
@@ -164,6 +166,8 @@ const i18n = {
     custom_range_label: "Custom speed ranges",
     custom_range_note: "Use your own minimum and maximum for the speed sliders instead of the model's documented range. The scooter still enforces its own physical limit.",
     custom_range_mode: name => `${name} range (km/h)`,
+    range_km_label: "Full-charge range in Eco (km)",
+    range_km_note: "Used for the estimated remaining range. Set it to the distance you actually get from a full battery in Eco: the AOVO S9 comes in 20, 30 and 40 km versions (S9 Max more). The estimate blends the battery percentage with voltage and reserves 10%.",
     protocol_label: "Connection protocol",
     protocol_note: "Auto-detect checks the device's GATT services after connecting. Choose Tuya for the keyed scooter, or AOVO / Zydtech for the keyless 365Scooter.",
     protocol_auto: "Auto-detect",
@@ -172,6 +176,8 @@ const i18n = {
     cred_zydtech: "No key is needed for the AOVO / Zydtech protocol. The app connects directly and speaks the same MODBUS-style frames as the AovoPRO / 365Scooter apps.",
     walk_hide_label: "Disable Walk gear",
     walk_hide_note: "Hide the Walk gear in the Ride selector. On by default for the keyless scooter, which only has Eco / D / S.",
+    night_light_label: "Night light reminder",
+    night_light_note: "Use the phone's local time to remind you to turn the headlight on when you connect or unlock after dark (18:00–06:00). On by default.",
     raw_title: "Raw BLE frame",
     raw_hint: "Debug only: send hex bytes to F1F1, or a literal AT command to F2F1. The normal controls above are safer.",
     raw_target_data: "Data F1F1",
@@ -338,6 +344,8 @@ const i18n = {
     batt: "电量",
     volt: "电压",
     temp: "温度",
+    est_range: "预计续航",
+    est_time: "预计时间",
     odo: "总里程",
     panel_speed: "面板车速",
     scooter_trip: "车辆单次里程",
@@ -412,6 +420,8 @@ const i18n = {
     custom_range_label: "自定义速度范围",
     custom_range_note: "使用自定义的速度滑块最小/最大值，而不是车型文档中的范围。车辆本身仍会限制其物理极限。",
     custom_range_mode: name => `${name} 范围 (km/h)`,
+    range_km_label: "节能档满电续航（km）",
+    range_km_note: "用于估算剩余续航。请填写节能档满电实际能跑的里程：AOVO S9 有 20、30、40 km 等版本（S9 Max 更长）。估算会综合电量百分比与电压，并预留 10%。",
     protocol_label: "连接协议",
     protocol_note: "自动检测会在连接后查看设备的 GATT 服务。带密钥的滑板车选 Tuya，无密钥的 365Scooter 选 AOVO / Zydtech。",
     protocol_auto: "自动检测",
@@ -420,6 +430,8 @@ const i18n = {
     cred_zydtech: "AOVO / Zydtech 协议不需要密钥。应用会直接连接，并使用与 AovoPRO / 365Scooter 相同的 MODBUS 风格帧。",
     walk_hide_label: "禁用步行档",
     walk_hide_note: "在骑行界面的档位选择中隐藏步行档。无密钥车型只有 Eco / D / S 三档，默认开启。",
+    night_light_label: "夜间开灯提醒",
+    night_light_note: "连接或在夜间（18:00–06:00）解锁时，用手机本地时间提醒你打开前灯。默认开启。",
     raw_title: "原始 BLE 帧",
     raw_hint: "仅调试用：向 F1F1 发送十六进制字节，或向 F2F1 发送 AT 命令。正常控制请使用上方控件。",
     raw_target_data: "数据 F1F1",
@@ -571,11 +583,17 @@ const DEVICE_MODELS = {
     label: "AOVO Pro S9 (Tuya, keyed)",
     protocol: "tuya",
     ranges: { eco: { min: 5, max: 15 }, d: { min: 10, max: 24 }, s: { min: 20, max: 31 } },
+    // Used only for the remaining-range estimate. 10S/36V-class pack; the
+    // rider can override the Eco full-charge distance per profile.
+    rangeKm: 30,
+    pack: { full: 41.5, empty: 31.0 },
   },
   "aovo-keyless": {
     label: "AOVO / 365Scooter (Zydtech, keyless)",
     protocol: "zydtech",
     ranges: { eco: { min: 5, max: 15 }, d: { min: 10, max: 24 }, s: { min: 20, max: 31 } },
+    rangeKm: 30,
+    pack: { full: 41.5, empty: 31.0 },
   },
 };
 const DEFAULT_MODEL = "aovo-pro-s9";
@@ -684,6 +702,22 @@ $("hideWalkToggle") && $("hideWalkToggle").addEventListener("change", () => {
   if (!dev) return;
   updateActiveDevice({ hideWalk: $("hideWalkToggle").checked });
   buildModeButtons();
+});
+
+// Night headlight reminder is a per-profile opt-out (default on).
+function renderNightLightSetting(dev) {
+  const el = $("nightLightToggle");
+  if (!el) return;
+  el.checked = nightLightReminder(dev);
+  const label = $("nightLightLabel");
+  if (label) label.textContent = t.night_light_label;
+  const note = $("nightLightNote");
+  if (note) note.textContent = t.night_light_note;
+}
+$("nightLightToggle") && $("nightLightToggle").addEventListener("change", () => {
+  const dev = importedDevices[activeIndex];
+  if (!dev) return;
+  updateActiveDevice({ lightReminder: $("nightLightToggle").checked });
 });
 
 // ---- custom speed ranges (per profile) ----
@@ -797,6 +831,34 @@ $("customRangeRows") && $("customRangeRows").addEventListener("change", e => {
   loadSpeedInputs(dev);
   loadAdvInputs(dev);
 });
+
+// ---- remaining-range baseline (per profile) ----
+// The AOVO S9 comes in 20/30/40 km versions (S9 Max more), so the Eco
+// full-charge distance is stored per profile; 30 km is only the default.
+function modelRangeKm(dev) {
+  const model = DEVICE_MODELS[(dev && dev.profile) || DEFAULT_MODEL] || DEVICE_MODELS[DEFAULT_MODEL];
+  return model.rangeKm || 30;
+}
+function loadRangeKmInput(dev) {
+  const v = Number(dev && dev.rangeKm);
+  const el = $("rangeKmInput");
+  if (el) el.value = String(Number.isFinite(v) && v > 0 ? Math.round(v) : modelRangeKm(dev));
+  const label = $("rangeKmLabel");
+  if (label) label.textContent = t.range_km_label;
+  const note = $("rangeKmNote");
+  if (note) note.textContent = t.range_km_note;
+}
+$("rangeKmInput") && $("rangeKmInput").addEventListener("change", () => {
+  const dev = importedDevices[activeIndex];
+  const el = $("rangeKmInput");
+  if (!dev || !el) return;
+  let v = Math.round(Number(el.value));
+  if (!Number.isFinite(v)) v = modelRangeKm(dev);
+  v = Math.max(5, Math.min(150, v));
+  el.value = String(v);
+  updateActiveDevice({ rangeKm: v });
+  updateRangeEstimate();
+});
 // Hide the Tuya credential fields for the keyless AOVO/Zydtech protocol. The
 // auto-off datapoint is Tuya-only, so that section is hidden too.
 function applyProtocolUi(dev) {
@@ -835,6 +897,7 @@ function applyProtocolUi(dev) {
   const note = $("credZydtechNote");
   if (note) note.hidden = !zyd;
   renderWalkGearSetting(dev);
+  renderNightLightSetting(dev);
   renderCustomRangeSetting(dev);
   const offField = $("offlineLabel") && $("offlineLabel").closest(".field");
   const offActions = $("offlineSaveBtn") && $("offlineSaveBtn").closest(".sheet-actions");
@@ -883,6 +946,7 @@ function applyStatic() {
   $("protocolSelect").options[1].textContent = t.protocol_tuya;
   $("protocolSelect").options[2].textContent = t.protocol_zydtech;
   renderWalkGearSetting(importedDevices[activeIndex]);
+  renderNightLightSetting(importedDevices[activeIndex]);
   renderCustomRangeSetting(importedDevices[activeIndex]);
   $("credZydtechNote").textContent = t.cred_zydtech;
   $("devicePickLabel").textContent = t.device_pick_label;
@@ -893,6 +957,7 @@ function applyStatic() {
   $("speedTitle").textContent = t.speed_title;
   $("speedNote").textContent = t.speed_note;
   renderSpeedLabels(importedDevices[activeIndex]);
+  loadRangeKmInput(importedDevices[activeIndex]);
   $("speedSaveBtn").textContent = t.speed_save;
   $("advTitle").textContent = t.adv_title;
   $("advNote").textContent = t.adv_note;
@@ -1249,6 +1314,7 @@ function loadDeviceIntoForm(dev) {
   loadProtocolInput(dev);
   applyProtocolUi(dev);
   loadSpeedInputs(dev);
+  loadRangeKmInput(dev);
   loadOfflineInput(dev);
 }
 
@@ -1304,8 +1370,10 @@ function mergeImported(dev, i) {
   if (dev.speeds && typeof dev.speeds === "object") out.speeds = dev.speeds;
   if (dev.adv && typeof dev.adv === "object") out.adv = dev.adv;
   if (typeof dev.hideWalk === "boolean") out.hideWalk = dev.hideWalk;
+  if (typeof dev.lightReminder === "boolean") out.lightReminder = dev.lightReminder;
   if (dev.ranges && typeof dev.ranges === "object") out.ranges = dev.ranges;
   if (typeof dev.customRanges === "boolean") out.customRanges = dev.customRanges;
+  if (Number.isFinite(Number(dev.rangeKm)) && Number(dev.rangeKm) > 0) out.rangeKm = Number(dev.rangeKm);
   if (Number.isFinite(Number(dev.offline_min))) out.offline_min = Number(dev.offline_min);
   return out;
 }
@@ -1796,9 +1864,13 @@ function showDeviceState(dev) {
   lastSeenAt = null;
   lastDp.clear();
   observed.clear();
+  lastBatteryPct = null;
+  lastVoltageV = null;
   currentGear = null;
   currentLock = null;
   currentLight = null;
+  headlightSeen = false;
+  lastLightHintAt = 0;
   currentCruise = null;
   currentStartMode = null;
   currentPanelUnit = null;
@@ -2426,6 +2498,7 @@ function setUnit(u) {
   for (const [id, e] of rideCards) if (e.raw !== undefined) updateRideCard(id, e.raw);
   Geo.render();
   renderModeLimits();
+  updateRangeEstimate();
   if (typeof updateWarnUi === "function") updateWarnUi();
 }
 for (const [u, b] of Object.entries(unitBtns)) b.onclick = () => setUnit(u);
@@ -2483,6 +2556,12 @@ function haversine(a, b) {
 function fmtTime(secs) {
   const m = Math.floor(secs / 60), s = Math.floor(secs % 60);
   return m + ":" + String(s).padStart(2, "0");
+}
+// Longer durations for the range estimate: "48 min" or "1 h 12 min".
+function fmtDuration(secs) {
+  const total = Math.max(0, Math.round(secs / 60));
+  const h = Math.floor(total / 60), m = total % 60;
+  return h > 0 ? h + " h " + m + " min" : m + " min";
 }
 // One decimal for speeds, but plain "0" when stopped (not "0.0").
 function fmtSpeed(x) {
@@ -2595,6 +2674,12 @@ $("gpsBtn").onclick = () => (Geo.running ? Geo.stop() : Geo.start());
 // Scooter read-outs on the Ride screen. dp ids are the ones this scooter
 // reports; scale is decoded from the value (voltage /100, temp /10). dp 3 is a
 // best guess for battery percentage until the DP spec confirms it.
+// The remaining-range card is not a datapoint: it is computed from battery %,
+// voltage and the active gear (see updateRangeEstimate).
+const RANGE_CARD_ID = "range";
+const RANGE_TIME_CARD_ID = "rangeTime";
+let lastBatteryPct = null;
+let lastVoltageV = null;
 const RIDE_CARDS = [
   { id: 2, label: () => t.panel_speed, scale: 0, speed: true }, // scooter's own panel speed
   { id: 3, label: () => t.batt, scale: 0, unit: "%" },
@@ -2603,6 +2688,8 @@ const RIDE_CARDS = [
   { id: 12, label: () => t.odo, scale: 1, odo: true }, // total distance since purchase (raw/10 km)
   { id: 5, label: () => t.scooter_trip, scale: 0, trip: true }, // this trip's distance (raw/10 km)
   { id: 6, label: () => t.scooter_time, scale: 0, dur: true },  // this trip's time (seconds)
+  { id: RANGE_CARD_ID, label: () => t.est_range, est: true },   // estimated remaining range
+  { id: RANGE_TIME_CARD_ID, label: () => t.est_time, est: true }, // estimated remaining time
 ];
 const rideCards = new Map();
 function buildRideCards() {
@@ -2613,15 +2700,18 @@ function buildRideCards() {
     const tile = document.createElement("div"); tile.className = "tile";
     const lab = document.createElement("div"); lab.className = "tile-label";
     // Keep the datapoint id visible on every scooter read-out, so the value can
-    // be matched to a dp in the Debug view / a spec.
-    lab.textContent = c.label() + " (dp " + c.id + ")";
+    // be matched to a dp in the Debug view / a spec. The estimate is not a dp.
+    lab.textContent = c.est ? c.label() : c.label() + " (dp " + c.id + ")";
     const val = document.createElement("div"); val.className = "tile-value"; val.textContent = "–";
     tile.appendChild(lab); tile.appendChild(val);
     host.appendChild(tile);
-    rideCards.set(c.id, { el: val, scale: c.scale, unit: c.unit, odo: !!c.odo, speed: !!c.speed, trip: !!c.trip, dur: !!c.dur, raw: undefined });
+    rideCards.set(c.id, { el: val, scale: c.scale, unit: c.unit, odo: !!c.odo, speed: !!c.speed, trip: !!c.trip, dur: !!c.dur, est: !!c.est, raw: undefined });
   }
+  updateRangeEstimate();
 }
 function updateRideCard(id, v) {
+  if (id === 3) lastBatteryPct = typeof v === "number" ? v : null;
+  if (id === 20) lastVoltageV = typeof v === "number" ? v / 100 : null;
   const e = rideCards.get(id);
   if (!e || typeof v !== "number") return;
   e.raw = v;
@@ -2650,6 +2740,47 @@ function updateRideCard(id, v) {
   }
   const num = v / Math.pow(10, e.scale);
   e.el.textContent = (e.scale ? num.toFixed(e.scale) : num) + (e.unit ? " " + e.unit : "");
+  if (id === 3 || id === 20) updateRangeEstimate();
+}
+
+// Remaining-range estimate. The scooter does not report one, so this is derived:
+//   - base is the rider's full-charge distance in Eco (per profile, default 30 km);
+//   - SoC blends the reported battery percentage (70%) with a 10S voltage curve
+//     (30%), so one noisy source cannot dominate;
+//   - D consumes ~40% more than Eco and S ~100% more, so their range is divided
+//     by 1.4 / 2; Walk is treated like Eco;
+//   - the result is reduced by 10% for hills, wind, weight and tyre pressure.
+function updateRangeEstimate() {
+  const e = rideCards.get(RANGE_CARD_ID);
+  if (!e) return;
+  const dev = importedDevices[activeIndex] || {};
+  const model = DEVICE_MODELS[dev.profile] || DEVICE_MODELS[DEFAULT_MODEL];
+  const base = Number(dev.rangeKm) > 0 ? Number(dev.rangeKm) : (model.rangeKm || 30);
+  let soc = Number.isFinite(lastBatteryPct) ? lastBatteryPct : null;
+  const pack = model.pack;
+  if (pack && Number.isFinite(lastVoltageV)) {
+    const voltPct = Math.max(0, Math.min(100,
+      ((lastVoltageV - pack.empty) / (pack.full - pack.empty)) * 100));
+    soc = soc == null ? voltPct : (0.7 * soc + 0.3 * voltPct);
+  }
+  if (soc == null) { e.el.textContent = "–"; return; }
+  soc = Math.max(0, Math.min(100, soc));
+  const gearKey = currentGear === "walk" || currentGear === "d" || currentGear === "s" ? currentGear : "eco";
+  const factor = gearKey === "d" ? 1.4 : gearKey === "s" ? 2 : 1;
+  // The headlight is a real load: take another 5% off when it is on.
+  const lightTax = currentLight === true ? 0.95 : 1;
+  const km = base * (soc / 100) / factor * 0.9 * lightTax;
+  const u = UNITS[unit];
+  e.el.textContent = (km * u.distKm).toFixed(1) + " " + u.distLabel;
+  const timeEl = rideCards.get(RANGE_TIME_CARD_ID);
+  if (timeEl) {
+    const maxKmh = gearLimitKmh(dev, gearKey);
+    // Range divided by this gear's top speed, then +10% because the average
+    // speed is below the limit (stops, junctions, speed changes).
+    timeEl.el.textContent = maxKmh > 0
+      ? fmtDuration((km / maxKmh) * 3600 * 1.1)
+      : "–";
+  }
 }
 
 // Ride mode (Walk / Eco / D / S). DP 15 is the gear-selector candidate; its
@@ -2758,6 +2889,7 @@ function updateGear(id, v, type) {
   const vk = String(v).toLowerCase();
   currentGear = GEAR_ALIASES[vk] || GEAR_ALIASES[String(Number(v))] || null;
   for (const b of MODE_BTNS) $(b.id).classList.toggle("is-active", b.key === currentGear);
+  updateRangeEstimate();
   // The display streams continuously, so the first report after a control frame
   // can still be one that was already in flight with the old gear. Only a
   // matching report confirms the change; onModeClick's 3 s timer is the failure
@@ -2815,8 +2947,11 @@ function updateLock(id, v, type) {
   if (id !== LOCK_DP) return;
   if (type != null) lockType = type;
   if (v == null) return;
+  const wasLocked = currentLock === true;
   currentLock = (typeof v === "boolean") ? v : !!Number(v);
   renderLock();
+  // Unlocking at night is a good moment for the light reminder.
+  if (wasLocked && currentLock === false) maybeSuggestHeadlight();
   // The keyless display streams its real lock flag in the telemetry frame, so
   // the first report after a write can still be a frame that was already in
   // flight with the old value. Only a matching value is a confirmation; the
@@ -2845,7 +2980,13 @@ let headlightType = null;
 let currentLight = null;
 let lightExpect = null;
 let headlightSeen = false;  // have we received dp 8 at least once this session?
-let nightSuggested = false; // avoid nagging more than once per session
+let lastLightHintAt = 0;    // throttle the night reminder
+
+// Night reminders are a per-profile opt-out (default on).
+function nightLightReminder(dev) {
+  const d = dev || importedDevices[activeIndex] || {};
+  return typeof d.lightReminder === "boolean" ? d.lightReminder : true;
+}
 
 function renderLight() {
   const btn = $("lightBtn");
@@ -2864,11 +3005,17 @@ function isNight() {
   return h >= 18 || h < 6;
 }
 
-// When we first learn the headlight state and it is night with the light off,
-// gently suggest turning it on (once per session). Called on the first dp-8 report.
+// When it is night and the headlight is not known to be on, gently suggest
+// turning it on. Called on connect, on unlock, and on the first dp-8 report.
+// The 60 s cooldown stops a connect-then-unlock sequence from nagging twice.
 function maybeSuggestHeadlight() {
-  if (!tuya || nightSuggested || !isNight() || currentLight !== false) return;
-  nightSuggested = true;
+  if (!tuya) return;
+  if (!nightLightReminder(importedDevices[activeIndex])) return;
+  if (!isNight()) return;
+  if (currentLight === true) return;
+  const now = Date.now();
+  if (now - lastLightHintAt < 60000) return;
+  lastLightHintAt = now;
   log("night reminder: it is dark and the headlight is off — suggesting turning it on");
   toast("🌙 " + t.light_night_hint);
   const btn = $("lightBtn");
@@ -2902,6 +3049,7 @@ function updateHeadlight(id, v, type) {
   if (v == null) return;
   currentLight = (typeof v === "boolean") ? v : !!Number(v);
   renderLight();
+  updateRangeEstimate();
   if (!headlightSeen) { headlightSeen = true; maybeSuggestHeadlight(); }
   // Only a matching report confirms the write; an in-flight frame can still
   // carry the old state, and onLightClick's 3 s timer is the failure path.
@@ -3499,7 +3647,7 @@ connectBtn.onclick = async () => {
       buildModeButtons();        // hide Walk only for the keyless three-gear scooter
       applyProtocolUi(importedDevices[activeIndex]);
       headlightSeen = false;     // re-check the headlight on the first dp-8 report of this session
-      nightSuggested = false;
+      lastLightHintAt = 0;
       renderLastSeenNote();      // we're live now — hide the offline snapshot note
       // The scooter does not push its datapoints on its own, so ask for the
       // full state once we're up; otherwise controls (headlight, lock, gear…)
@@ -3507,6 +3655,9 @@ connectBtn.onclick = async () => {
       log("requesting scooter state after connect");
       setTimeout(() => { if (tuya) tuya.requestStatus(); }, 400);
       setTimeout(() => { if (tuya) tuya.requestStatus(); }, 1100);
+      // Give the first telemetry a moment to report the real light state, then
+      // remind the rider if it is night and the light is still off.
+      setTimeout(() => maybeSuggestHeadlight(), 1600);
       maybeOfferNameFilter(device.name).catch(() => {});
     }
 

@@ -238,12 +238,24 @@
       <div class="field" id="customRangeFields" hidden>
         <div id="customRangeRows"></div>
       </div>
+      <div class="field">
+        <label id="rangeKmLabel" for="rangeKmInput"></label>
+        <input id="rangeKmInput" type="number" min="5" max="150" step="1" inputmode="numeric" placeholder="30">
+        <span id="rangeKmNote" class="saved-note"></span>
+      </div>
       <div class="field" id="walkGearField">
         <div class="announce-row">
           <label class="switch"><input id="hideWalkToggle" type="checkbox"><span class="slider"></span></label>
           <span id="hideWalkLabel"></span>
         </div>
         <span id="hideWalkNote" class="saved-note"></span>
+      </div>
+      <div class="field" id="nightLightField">
+        <div class="announce-row">
+          <label class="switch"><input id="nightLightToggle" type="checkbox"><span class="slider"></span></label>
+          <span id="nightLightLabel"></span>
+        </div>
+        <span id="nightLightNote" class="saved-note"></span>
       </div>
       <div class="field">
         <label id="btNameLabel" for="btNameInput"></label>
