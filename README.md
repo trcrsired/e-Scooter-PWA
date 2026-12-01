@@ -47,8 +47,9 @@ scooter's datapoints.
   out-of-range value is left to the raw Debug datapoint sender.
 - **Acceleration & brake response (keyless)** — two 1–10 sliders in Settings,
   matching the AovoPRO app. They are written to controller registers `0x09` /
-  `0x0A` in UF mode (1 = soft, 10 = sharp); the current values are read back on
-  connect. This is refused while the scooter is moving.
+  `0x0A` in UF mode (1 = soft, 10 = sharp); the current values are read from
+  the controller's parameter block when Settings is opened. This is refused
+  while the scooter is moving.
 - **Start mode** — choose how the scooter pulls away (dp 16) right on the Ride
   dashboard: start directly on the throttle, or run/push to start.
 - **Panel units** — switch the speed unit shown on the scooter's *own* display

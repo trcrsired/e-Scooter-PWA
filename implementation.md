@@ -231,10 +231,16 @@ Acceleration and brake response live on the motor controller, not in the
 display state frame. AovoPRO enters UF mode (`A5 00 FF …`), then writes ESC
 registers `0x09` (acceleration) and `0x0A` (brake) with a MODBUS `0x17`
 combined read/write frame, and finally leaves UF mode (`A5 FF 00 …`). The UI
-values `1–10` are scaled by 3000 (register value 3000–30000). Reading uses
-MODBUS function `0x03` for the same two registers; the app performs this once
-after connect and shows the values in Settings. Writes are refused while the
-reported speed is above 1 km/h.
+values `1–10` are scaled by 3000 (register value 3000–30000). Reading uses a
+single MODBUS `0x03` request for the first 16 registers (`01 03 00 00 00 10`),
+exactly like `BleCore.startIdle`; the reply is
+`01 03 <addrHi> <addrLo> <byteCount> <data…> <crc>` and the values sit at
+register 9 / byte 18 (acceleration) and register 10 / byte 20 (brake). The app
+reads this when Settings is opened, so the UF exchange never competes with
+riding controls. Writes are refused while the reported speed is above 1 km/h.
+A stale connection's keep-alive is stopped as soon as the GATT link drops;
+otherwise its queued writes collide with the next connection (the "GATT
+operation already in progress" loop).
 
 ## Protocol note
 

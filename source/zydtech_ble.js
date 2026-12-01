@@ -246,15 +246,34 @@
 
   ZydtechBLE.prototype.disconnect = function () {
     this.connected = false;
+    this._busy = false;
+    this._keepBusy = false;
+    if (this._pendingRead) {
+      const pending = this._pendingRead;
+      this._pendingRead = null;
+      pending.resolve(null);
+    }
     if (this._keepTimer) { clearInterval(this._keepTimer); this._keepTimer = null; }
+    this._writeChain = Promise.resolve();
     try { this.dataNotifyChar && this.dataNotifyChar.removeEventListener("characteristicvaluechanged", this._onDataNotify); } catch (_) {}
     try { this.cmdNotifyChar && this.cmdNotifyChar.removeEventListener("characteristicvaluechanged", this._onCmdNotify); } catch (_) {}
     try { this.device && this.device.gatt.connected && this.device.gatt.disconnect(); } catch (_) {}
+    this.device = null;
+    this.server = null;
+    this.dataWriteChar = null;
+    this.dataNotifyChar = null;
+    this.cmdWriteChar = null;
+    this.cmdNotifyChar = null;
   };
 
   /* ---- transport ---- */
   ZydtechBLE.prototype._write = function (char, bytes, label) {
     if (!char) return Promise.reject(new Error((label || "characteristic") + " not available"));
+    // Never queue a write against a link that is already gone: a stale keep-alive
+    // must not sit in the GATT queue and collide with the next connection.
+    if (!this.device || !this.device.gatt || !this.device.gatt.connected) {
+      return Promise.reject(new Error("not connected"));
+    }
     // Web Bluetooth allows only one GATT operation at a time. Queue writes so
     // a control frame cannot collide with the telemetry keep-alive.
     if (!this._writeChain) this._writeChain = Promise.resolve();
@@ -318,6 +337,13 @@
 
   ZydtechBLE.prototype._keepAlive = function () {
     if (!this.connected || this._keepBusy || this._busy) return;
+    if (!this.device || !this.device.gatt || !this.device.gatt.connected) {
+      // The link is gone but the disconnect event may not have fired yet: stop
+      // the heartbeat instead of spamming failed GATT writes.
+      if (this._keepTimer) { clearInterval(this._keepTimer); this._keepTimer = null; }
+      this.connected = false;
+      return;
+    }
     if (Date.now() - this._lastTelemetryAt < 400) return;
     this._keepBusy = true;
     // AovoPRO keeps the monitor mode alive with the short A5 heartbeat; mix
@@ -368,23 +394,31 @@
       // Replies to our MODBUS 0x03 register read:
       //   01 03 <startAddrHi> <startAddrLo> <byteCount> <data…> <crcLo> <crcHi>
       // The two address bytes are repeated in the reply, so the byte count is
-      // at offset 4 and the data starts at offset 5.
-      if (head === HEAD_ESC && this._pendingRead) {
+      // at offset 4 and the data starts at offset 5. Accept the monitor heads
+      // too: on a custom-head firmware the ESC reply may carry the same head.
+      const readHead = head === HEAD_ESC || MONITOR_HEADERS.has(head);
+      if (readHead && this._pendingRead) {
         if (buf.length - off < 7) break;
         const count = buf[off + 4];
         const total = 7 + count;
-        if (buf.length - off < total) break;
-        const frame = buf.slice(off, off + total);
-        const want = (frame[total - 2] & 0xff) | ((frame[total - 1] & 0xff) << 8);
-        if (crc16(frame.subarray(0, total - 2)) === want) {
-          this.log("← aovo esc " + hex(frame));
-          const regs = [];
-          for (let i = 0; i + 1 < count; i += 2) regs.push(u16(frame, 5 + i));
-          const pending = this._pendingRead;
-          this._pendingRead = null;
-          if (pending) pending.resolve(regs);
-          off += total;
-          continue;
+        if (total >= 9 && total <= 64) {
+          if (buf.length - off < total) break;
+          const frame = buf.slice(off, off + total);
+          const want = (frame[total - 2] & 0xff) | ((frame[total - 1] & 0xff) << 8);
+          const got = crc16(frame.subarray(0, total - 2));
+          if (got === want) {
+            this.log("← aovo esc " + hex(frame));
+            const regs = [];
+            for (let i = 0; i + 1 < count; i += 2) regs.push(u16(frame, 5 + i));
+            const pending = this._pendingRead;
+            this._pendingRead = null;
+            if (pending) pending.resolve(regs);
+            off += total;
+            continue;
+          }
+          if (head === HEAD_ESC) {
+            this.log("aovo esc reply CRC mismatch: " + hex(frame) + " (crc " + got.toString(16) + " vs " + want.toString(16) + ")");
+          }
         }
       }
 
@@ -657,14 +691,19 @@
 
   ZydtechBLE.prototype.readAdvParams = async function () {
     return this._withUF(async () => {
-      const regs = await this._modbusReadRegisters(ADV_ACCEL_REG, 2, 1000);
-      if (!regs || regs.length < 2) {
+      // AovoPRO reads the parameter block from register 0 in a single 16-register
+      // chunk (BleCore.startIdle -> sendCommand(3, 0, 16)) and then indexes the
+      // block: acceleration response is register 9 (byte 18), brake response is
+      // register 10 (byte 20). Reading only registers 9..10 is ignored by some
+      // firmware, so mirror the vendor's chunk.
+      const regs = await this._modbusReadRegisters(0, 16, 1500);
+      if (!regs || regs.length < 11) {
         this.log("could not read acceleration/brake response");
         return null;
       }
       const clamp = v => Math.max(1, Math.min(10, Math.round(v / ADV_SCALE)));
-      this.adv.accel = clamp(regs[0]);
-      this.adv.brake = clamp(regs[1]);
+      this.adv.accel = clamp(regs[ADV_ACCEL_REG]);
+      this.adv.brake = clamp(regs[ADV_BRAKE_REG]);
       this.log("aovo response: accel " + this.adv.accel + "/10, brake " + this.adv.brake + "/10");
       return { accel: this.adv.accel, brake: this.adv.brake };
     });
@@ -675,8 +714,11 @@
     const accel = clamp(values && values.accel);
     const brake = clamp(values && values.brake);
     return this._withUF(async () => {
-      // One 0x17 write for both adjacent registers 0x09/0x0A.
-      await this._modbusWriteRegisters(ADV_ACCEL_REG, [accel * ADV_SCALE, brake * ADV_SCALE]);
+      // AovoPRO writes each parameter in its own 0x17 frame (one register per
+      // frame), with a short settle time between them.
+      await this._modbusWriteRegisters(ADV_ACCEL_REG, [accel * ADV_SCALE]);
+      await pause(150);
+      await this._modbusWriteRegisters(ADV_BRAKE_REG, [brake * ADV_SCALE]);
       await pause(150);
       this.adv.accel = accel;
       this.adv.brake = brake;

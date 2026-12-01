@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.47";
+const APP_VERSION = "0.7.48";
 
 // -------------------------
 // 1. Localization dictionary
@@ -204,6 +204,7 @@ const i18n = {
     adv_brake: "Brake response",
     adv_save: "Save response",
     adv_saved: "Response saved",
+    adv_reading: "Reading current values…",
     adv_read_failed: "Could not read the response values",
     range_warn_title: "Change the allowed range?",
     range_warn_body: "You are changing the allowed speed range of a riding mode. Setting a high maximum can make the scooter go dangerously fast — beyond what it can safely brake or handle. Only change this if you know your scooter's limits. Continue?",
@@ -433,6 +434,7 @@ const i18n = {
     adv_brake: "刹车响应",
     adv_save: "保存响应",
     adv_saved: "响应已保存",
+    adv_reading: "正在读取当前值…",
     adv_read_failed: "无法读取响应值",
     range_warn_title: "更改允许范围？",
     range_warn_body: "你正在更改某个骑行模式的允许速度范围。设置过高的上限会使滑板车达到危险的高速，超出其安全制动与操控能力。仅当你了解自己滑板车的限速时才更改。是否继续？",
@@ -876,6 +878,35 @@ function openSettings() {
   requestAnimationFrame(() => overlay.classList.add("open"));
   // Voice lists are sometimes empty until the engine has warmed up; refresh.
   if (typeof populateVoices === "function") populateVoices();
+  // Read the keyless scooter's response values when the sheet is opened rather
+  // than right after connecting, so the parameter exchange never competes with
+  // ride controls.
+  if (tuya && tuya.kind === "zydtech" && connectedProtocol === "zydtech") {
+    readAdvFromScooter();
+  }
+}
+let advReadBusy = false;
+async function readAdvFromScooter() {
+  if (advReadBusy) return;
+  if (!tuya || tuya.kind !== "zydtech" || connectedProtocol !== "zydtech") return;
+  advReadBusy = true;
+  $("advStatus").textContent = t.adv_reading;
+  try {
+    const v = await tuya.readAdvParams();
+    if (v) {
+      updateAdvSliders(v);
+      $("advStatus").textContent = "";
+    } else {
+      $("advStatus").textContent = t.adv_read_failed;
+      setTimeout(() => { $("advStatus").textContent = ""; }, 3000);
+    }
+  } catch (e) {
+    log("response read failed: " + (e && e.message ? e.message : e));
+    $("advStatus").textContent = t.adv_read_failed;
+    setTimeout(() => { $("advStatus").textContent = ""; }, 3000);
+  } finally {
+    advReadBusy = false;
+  }
 }
 function closeSettings() {
   overlay.classList.remove("open");
@@ -3054,21 +3085,16 @@ connectBtn.onclick = async () => {
       log("requesting scooter state after connect");
       setTimeout(() => { if (tuya) tuya.requestStatus(); }, 400);
       setTimeout(() => { if (tuya) tuya.requestStatus(); }, 1100);
-      if (proto === "zydtech") {
-        // Read acceleration/brake response once the monitor stream has settled.
-        setTimeout(() => {
-          if (!tuya || tuya.kind !== "zydtech") return;
-          tuya.readAdvParams()
-            .then(v => { if (v) updateAdvSliders(v); })
-            .catch(e => log("response read failed: " + (e && e.message ? e.message : e)));
-        }, 1800);
-      }
       maybeOfferNameFilter(device.name).catch(() => {});
     }
 
     device.addEventListener("gattserverdisconnected", () => {
       setStatus(t.status_disconnected, "");
       setConnected(false);
+      // Stop the adapter before dropping the reference: leaving its keep-alive
+      // timer running would keep issuing GATT writes that collide with the next
+      // connection ("GATT operation already in progress").
+      if (tuya) { try { tuya.disconnect(); } catch (_) {} }
       tuya = null;
       connectedProtocol = null;
       buildControls(deviceSpec);
@@ -3095,6 +3121,7 @@ connectBtn.onclick = async () => {
       setStatus(t.failed(err.message), "is-error");
     }
     setConnected(false);
+    if (tuya) { try { tuya.disconnect(); } catch (_) {} }
     tuya = null;
     connectedProtocol = null;
     buildModeButtons();
