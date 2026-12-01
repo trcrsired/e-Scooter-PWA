@@ -117,8 +117,9 @@
     // every monitor frame (0xAB on AOVO, 0xAF on ePowerFun, 0xAC on this SN_
     // model), so adopt it rather than assuming a vendor.
     this.head = HEAD_MONITOR;
-    // Controller register values (1..10) read from the ESC in UF mode.
-    this.adv = { accel: null, brake: null };
+    // Controller parameters (read from the ESC in UF mode; 1..10 for the
+    // responses, km/h for the single speed limit).
+    this.adv = { accel: null, brake: null, limit: null };
     this._busy = false;
     this._pendingRead = null;
     this._rx = new Uint8Array(0);
@@ -633,11 +634,16 @@
   };
 
   /* ---- advanced parameters (controller registers, UF mode) ---- */
-  // AovoPRO maps the UI sliders 1..10 to controller registers 0x09
-  // (acceleration response) and 0x0A (brake response), scaled by 3000.
+  // AovoPRO's advanced settings are controller parameters, not display
+  // settings: acceleration response (register 0x09), brake response (0x0A) and
+  // a single maximum speed limit (0x20, km/h × 10, 10..60). The display's own
+  // per-gear limit bytes are not applied by this firmware, and AovoPRO does not
+  // expose per-gear limits at all.
   const ADV_ACCEL_REG = 0x09;
   const ADV_BRAKE_REG = 0x0a;
+  const ADV_LIMIT_REG = 0x20;
   const ADV_SCALE = 3000;
+  const ADV_LIMIT_SCALE = 10;
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
   ZydtechBLE.prototype._modbusWriteRegisters = async function (addr, values) {
@@ -742,19 +748,41 @@
         const direct = await this._modbusReadRegisters(ADV_ACCEL_REG, 2, 1000);
         if (direct && direct.length >= 2) regs = direct.slice();
       }
-      if (!regs || regs.length < 2) {
-        this.log("could not read acceleration/brake response");
+      // The speed limit lives in the controller's register 0x20, outside the
+      // first 16-register block; AovoPRO indexes it from its whole parameter
+      // map. Read it directly, as the ZydDash tool does.
+      let limitRegs = await this._modbusReadRegisters(ADV_LIMIT_REG, 1, 800);
+      if (!limitRegs || !limitRegs.length) {
+        await pause(150);
+        limitRegs = await this._modbusReadRegisters(ADV_LIMIT_REG, 1, 1000);
+      }
+      const out = {};
+      if (regs && regs.length >= 2) {
+        const clamp = v => Math.max(1, Math.min(10, Math.round(v / ADV_SCALE)));
+        // The 16-register reply is indexed from register 0; the fallback read
+        // starts at register 9, so its two values are at 0 and 1.
+        const accelRaw = regs.length > ADV_BRAKE_REG ? regs[ADV_ACCEL_REG] : regs[0];
+        const brakeRaw = regs.length > ADV_BRAKE_REG ? regs[ADV_BRAKE_REG] : regs[1];
+        this.adv.accel = clamp(accelRaw);
+        this.adv.brake = clamp(brakeRaw);
+        out.accel = this.adv.accel;
+        out.brake = this.adv.brake;
+      }
+      if (limitRegs && limitRegs.length) {
+        const kmh = Math.round(limitRegs[0] / ADV_LIMIT_SCALE);
+        if (Number.isFinite(kmh) && kmh > 0) {
+          this.adv.limit = kmh;
+          out.limit = kmh;
+        }
+      }
+      if (out.accel === undefined && out.limit === undefined) {
+        this.log("could not read the controller settings");
         return null;
       }
-      const clamp = v => Math.max(1, Math.min(10, Math.round(v / ADV_SCALE)));
-      // The 16-register reply is indexed from register 0; the fallback read
-      // starts at register 9, so its two values are at 0 and 1.
-      const accelRaw = regs.length > ADV_BRAKE_REG ? regs[ADV_ACCEL_REG] : regs[0];
-      const brakeRaw = regs.length > ADV_BRAKE_REG ? regs[ADV_BRAKE_REG] : regs[1];
-      this.adv.accel = clamp(accelRaw);
-      this.adv.brake = clamp(brakeRaw);
-      this.log("aovo response: accel " + this.adv.accel + "/10, brake " + this.adv.brake + "/10");
-      return { accel: this.adv.accel, brake: this.adv.brake };
+      this.log("aovo controller: accel " + (out.accel === undefined ? "?" : out.accel + "/10") +
+        ", brake " + (out.brake === undefined ? "?" : out.brake + "/10") +
+        ", speed limit " + (out.limit === undefined ? "?" : out.limit + " km/h"));
+      return out;
     });
   };
 
@@ -762,17 +790,29 @@
     const clamp = v => Math.max(1, Math.min(10, Math.round(Number(v))));
     const accel = clamp(values && values.accel);
     const brake = clamp(values && values.brake);
+    const nLimit = Number(values && values.limit);
+    const hasLimit = Number.isFinite(nLimit);
+    const limit = hasLimit ? Math.max(10, Math.min(60, Math.round(nLimit))) : null;
     return this._withUF(async () => {
       // AovoPRO writes each parameter in its own 0x17 frame (one register per
-      // frame), with a short settle time between them.
+      // frame), with a short settle time between them. The speed limit is
+      // register 0x20, scaled by 10 (km/h * 10, UI range 10..60).
       await this._modbusWriteRegisters(ADV_ACCEL_REG, [accel * ADV_SCALE]);
       await pause(150);
       await this._modbusWriteRegisters(ADV_BRAKE_REG, [brake * ADV_SCALE]);
       await pause(150);
+      if (hasLimit) {
+        await this._modbusWriteRegisters(ADV_LIMIT_REG, [limit * ADV_LIMIT_SCALE]);
+        await pause(150);
+      }
       this.adv.accel = accel;
       this.adv.brake = brake;
-      this.log("→ aovo response set: accel " + accel + "/10, brake " + brake + "/10");
-      return { accel, brake };
+      if (hasLimit) this.adv.limit = limit;
+      this.log("→ aovo controller set: accel " + accel + "/10, brake " + brake + "/10" +
+        (hasLimit ? ", speed limit " + limit + " km/h" : ""));
+      const out = { accel, brake };
+      if (hasLimit) out.limit = limit;
+      return out;
     });
   };
 

@@ -40,20 +40,23 @@ scooter's datapoints.
   **AOVO / 365Scooter (Zydtech, keyless)**, both Eco 5–15, D 10–24, S 20–31).
   The choice is stored on the profile and drives the sliders below; automatic
   GATT detection is the default, so an unmodified profile usually just works.
-- **Speed limits** — set the Eco / D / S maximum speed (km/h) in Settings
-  (datapoints 101 / 102 / 103) with a slider per mode, confined to that mode's
-  range taken from the selected model (AOVO Pro S9: Eco 5–15, D 10–24,
-  S 20–31). The sliders follow the live dp 101/102/103 reports, so they show
-  what the scooter actually has, not the model defaults. The range is shown in
-  each mode's label. Writing an exact or out-of-range value is left to the raw
-  Debug datapoint sender.
-- **Acceleration & brake response (keyless)** — two 1–10 sliders in Settings,
-  matching the AovoPRO app. They are written to controller registers `0x09` /
-  `0x0A` in UF mode (1 = soft, 10 = sharp); the current values are read from
-  the controller's parameter block when Settings is opened and the sliders
-  show what the scooter actually reports (the last read is also cached per
-  profile, so they are not blank offline). This is refused while the scooter
-  is moving.
+- **Speed limits** — on the keyed Tuya scooter, set the Eco / D / S maximum
+  speed (km/h) in Settings (datapoints 101 / 102 / 103) with a slider per mode,
+  confined to that mode's range taken from the selected model (AOVO Pro S9:
+  Eco 5–15, D 10–24, S 20–31). The sliders follow the live dp 101/102/103
+  reports, so they show what the scooter actually has, not the model defaults.
+  The range is shown in each mode's label. Writing an exact or out-of-range
+  value is left to the raw Debug datapoint sender. On the keyless scooter the
+  display's per-gear limit bytes are ignored by the firmware (the 365Scooter
+  app has no per-gear speed UI either), so the app instead sets **one** maximum
+  speed on the motor controller, exactly like the AovoPRO app.
+- **Acceleration, brake & speed limit (keyless)** — Settings mirrors the
+  AovoPRO advanced screen: acceleration and brake response 1–10 (controller
+  registers `0x09` / `0x0A`, 1 = soft, 10 = sharp) and a single 10–60 km/h
+  speed limit (controller register `0x20`, value = km/h × 10). They are written
+  in UF mode and read back when Settings is opened; the last read is cached per
+  profile so the sliders are not blank offline. This is refused while the
+  scooter is moving.
 - **Start mode** — choose how the scooter pulls away (dp 16) right on the Ride
   dashboard: start directly on the throttle, or run/push to start.
 - **Panel units** — switch the speed unit shown on the scooter's *own* display

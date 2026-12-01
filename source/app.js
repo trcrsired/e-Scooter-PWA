@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.54";
+const APP_VERSION = "0.7.55";
 
 // -------------------------
 // 1. Localization dictionary
@@ -198,10 +198,11 @@ const i18n = {
     speed_s: r => `S \u2014 dp 103 (${r.min}\u2013${r.max} km/h)`,
     range_min: "min",
     range_max: "max",
-    adv_title: "Response (keyless)",
-    adv_note: "Acceleration and brake response, 1 (soft) to 10 (sharp). Written directly to the controller only while the scooter is stopped; the current values are read when the app connects.",
+    adv_title: "Response & speed limit (keyless)",
+    adv_note: "Controller settings: acceleration and brake response 1 (soft) to 10 (sharp), and a single maximum speed 10\u201360 km/h. Written directly to the motor controller only while the scooter is stopped; the current values are read when Settings opens.",
     adv_accel: "Acceleration response",
     adv_brake: "Brake response",
+    adv_limit: "Speed limit (km/h)",
     adv_save: "Save response",
     adv_saved: "Response saved",
     adv_reading: "Reading current values…",
@@ -428,10 +429,11 @@ const i18n = {
     speed_s: r => `运动 \u2014 dp 103（${r.min}\u2013${r.max} km/h）`,
     range_min: "最小",
     range_max: "最大",
-    adv_title: "响应（无密钥）",
-    adv_note: "加速与刹车响应，1（柔和）到 10（灵敏）。仅在滑板车停止时直接写入控制器；连接时会读取当前值。",
+    adv_title: "响应与限速（无密钥）",
+    adv_note: "控制器设置：加速与刹车响应 1（柔和）到 10（灵敏），以及单一最高速度 10–60 km/h。仅在滑板车停止时直接写入电机控制器；打开设置时会读取当前值。",
     adv_accel: "加速响应",
     adv_brake: "刹车响应",
+    adv_limit: "限速（km/h）",
     adv_save: "保存响应",
     adv_saved: "响应已保存",
     adv_reading: "正在读取当前值…",
@@ -604,8 +606,23 @@ function applyProtocolUi(dev) {
     const el = $(id);
     if (el) el.hidden = zyd;
   }
+  // The keyless firmware does not apply the display's per-gear limit bytes, and
+  // AovoPRO does not expose per-gear limits either: its speed limit is one
+  // controller value. Hide the per-gear sliders for that protocol and use the
+  // single speed limit in the controller section instead.
+  for (const id of ["speedTitle", "speedNote"]) {
+    const el = $(id);
+    if (el) el.hidden = zyd;
+  }
+  for (const id of ["speedEco", "speedD", "speedS"]) {
+    const el = $(id);
+    const field = el && el.closest(".field");
+    if (field) field.hidden = zyd;
+  }
+  const speedActions = $("speedSaveBtn") && $("speedSaveBtn").closest(".sheet-actions");
+  if (speedActions) speedActions.hidden = zyd;
   // Keyless-only sections.
-  for (const id of ["advTitle", "advNote", "advAccelField", "advBrakeField", "advActions"]) {
+  for (const id of ["advTitle", "advNote", "advAccelField", "advBrakeField", "advLimitField", "advActions"]) {
     const el = $(id);
     if (el) el.hidden = !zyd;
   }
@@ -668,9 +685,11 @@ function applyStatic() {
   $("advNote").textContent = t.adv_note;
   $("advAccelLabel").textContent = t.adv_accel;
   $("advBrakeLabel").textContent = t.adv_brake;
+  $("advLimitLabel").textContent = t.adv_limit;
   $("advSaveBtn").textContent = t.adv_save;
   renderAdvVal("accel");
   renderAdvVal("brake");
+  renderAdvVal("limit");
   $("scooterCtlTitle").textContent = t.scooter_ctl_title;
   $("startLabel").textContent = t.start_label;
   const startSel = $("startSelect");
@@ -899,7 +918,8 @@ async function readAdvFromScooter() {
     const v = await tuya.readAdvParams();
     if (v) {
       updateAdvSliders(v);
-      updateActiveDevice({ adv: v });
+      const dev = importedDevices[activeIndex] || {};
+      updateActiveDevice({ adv: Object.assign({}, dev.adv || {}, v) });
       $("advStatus").textContent = "";
     } else {
       $("advStatus").textContent = t.adv_read_failed;
@@ -1246,9 +1266,9 @@ $("speedSaveBtn").addEventListener("click", async () => {
 // registers 0x09/0x0A in UF mode; these controls are only shown for the keyless
 // protocol.
 function renderAdvVal(key) {
-  const el = key === "accel" ? $("advAccel") : $("advBrake");
-  const out = key === "accel" ? $("advAccelVal") : $("advBrakeVal");
-  if (el && out) out.textContent = el.value + " / 10";
+  const el = key === "accel" ? $("advAccel") : key === "brake" ? $("advBrake") : $("advLimit");
+  const out = key === "accel" ? $("advAccelVal") : key === "brake" ? $("advBrakeVal") : $("advLimitVal");
+  if (el && out) out.textContent = el.value + (key === "limit" ? " km/h" : " / 10");
 }
 function updateAdvSliders(vals) {
   if (!vals) return;
@@ -1260,25 +1280,32 @@ function updateAdvSliders(vals) {
     $("advBrake").value = String(Math.max(1, Math.min(10, Math.round(vals.brake))));
     renderAdvVal("brake");
   }
+  if (Number.isFinite(Number(vals.limit))) {
+    $("advLimit").value = String(Math.max(10, Math.min(60, Math.round(vals.limit))));
+    renderAdvVal("limit");
+  }
 }
 // Restore the last values known for this profile, so the sliders show the
 // scooter's real settings even if the live read cannot complete.
 function loadAdvInputs(dev) {
   const a = (dev && dev.adv) || {};
-  updateAdvSliders({ accel: a.accel, brake: a.brake });
+  updateAdvSliders({ accel: a.accel, brake: a.brake, limit: a.limit });
 }
 $("advAccel").addEventListener("input", () => renderAdvVal("accel"));
 $("advBrake").addEventListener("input", () => renderAdvVal("brake"));
+$("advLimit").addEventListener("input", () => renderAdvVal("limit"));
 $("advSaveBtn").addEventListener("click", async () => {
   if (!tuya || tuya.kind !== "zydtech") { toast(t.status_disconnected); return; }
   if (!armed) { toast(t.arm_needed); return; }
   const accel = Number($("advAccel").value);
   const brake = Number($("advBrake").value);
+  const limit = Number($("advLimit").value);
   $("advStatus").textContent = "";
   try {
-    const applied = await tuya.setAdvParams({ accel, brake });
-    const v = applied || { accel, brake };
-    updateActiveDevice({ adv: v });
+    const applied = await tuya.setAdvParams({ accel, brake, limit });
+    const v = applied || { accel, brake, limit };
+    const dev = importedDevices[activeIndex] || {};
+    updateActiveDevice({ adv: Object.assign({}, dev.adv || {}, v) });
     updateAdvSliders(v);
     $("advStatus").textContent = t.adv_saved;
     setTimeout(() => { $("advStatus").textContent = ""; }, 2500);

@@ -241,17 +241,28 @@ The display's telemetry does not expose a trustworthy live lock state —
 status bit 11 is set on every frame — so the app tracks the lock state from
 the control frames it sends and reflects the commanded value.
 
-Acceleration and brake response live on the motor controller, not in the
-display state frame. AovoPRO enters UF mode (`A5 00 FF …`), then writes ESC
-registers `0x09` (acceleration) and `0x0A` (brake) with a MODBUS `0x17`
-combined read/write frame, and finally leaves UF mode (`A5 FF 00 …`). The UI
-values `1–10` are scaled by 3000 (register value 3000–30000). Reading uses a
-single MODBUS `0x03` request for the first 16 registers (`01 03 00 00 00 10`),
-exactly like `BleCore.startIdle`; the reply is
-`01 03 <addrHi> <addrLo> <byteCount> <data…> <crc>` and the values sit at
+Acceleration, brake response and the speed limit live on the motor controller,
+not in the display state frame. AovoPRO enters UF mode (`A5 00 FF …`), then
+writes ESC registers `0x09` (acceleration), `0x0A` (brake) and `0x20` (speed
+limit) with MODBUS `0x17` combined read/write frames, and finally leaves UF mode
+(`A5 FF 00 …`). The response UI values `1–10` are scaled by 3000 (register value
+3000–30000). The speed limit is one controller value in km/h × 10 (AovoPRO's
+picker range is 10–60 km/h), not a per-gear setting. Reading uses a single
+MODBUS `0x03` request for the first 16 registers (`01 03 00 00 00 10`), exactly
+like `BleCore.startIdle`, plus a direct `01 03 00 20 00 01` read for the speed
+limit because register `0x20` is outside that block. The reply is
+`01 03 <addrHi> <addrLo> <byteCount> <data…> <crc>` and the responses sit at
 register 9 / byte 18 (acceleration) and register 10 / byte 20 (brake). The app
 reads this when Settings is opened, so the UF exchange never competes with
 riding controls. Writes are refused while the reported speed is above 1 km/h.
+
+The display's own type-1 limit bytes (Eco/D/S) are treated as read-only
+information for this protocol: this firmware does not apply writes to them, and
+neither AovoPRO nor the 365Scooter app offers per-gear speed settings. The
+Settings per-gear sliders are therefore hidden for the keyless scooter; its
+single speed limit is the controller register above. Raw Debug writes to dp
+101/102/103 still send the display frame for testing.
+
 A stale connection's keep-alive is stopped as soon as the GATT link drops;
 otherwise its queued writes collide with the next connection (the "GATT
 operation already in progress" loop).
