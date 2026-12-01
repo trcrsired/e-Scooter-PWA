@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.53";
+const APP_VERSION = "0.7.54";
 
 // -------------------------
 // 1. Localization dictionary
@@ -2307,7 +2307,10 @@ function buildRideCards() {
   rideCards.clear();
   for (const c of RIDE_CARDS) {
     const tile = document.createElement("div"); tile.className = "tile";
-    const lab = document.createElement("div"); lab.className = "tile-label"; lab.textContent = c.label();
+    const lab = document.createElement("div"); lab.className = "tile-label";
+    // Keep the datapoint id visible on every scooter read-out, so the value can
+    // be matched to a dp in the Debug view / a spec.
+    lab.textContent = c.label() + " (dp " + c.id + ")";
     const val = document.createElement("div"); val.className = "tile-value"; val.textContent = "–";
     tile.appendChild(lab); tile.appendChild(val);
     host.appendChild(tile);
