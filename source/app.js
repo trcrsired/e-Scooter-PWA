@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.72";
+const APP_VERSION = "0.7.73";
 
 // -------------------------
 // 1. Localization dictionary
@@ -136,6 +136,7 @@ const i18n = {
     light_applied: v => `Headlight confirmed: ${v}`,
     light_rejected: v => `Headlight not applied (still ${v})`,
     light_night_hint: "It's dark outside \u2014 turn on the headlight?",
+    keyless_lock_warn: "\u26a0 The lock on this keyless scooter is not a security lock. Its protocol is unencrypted, so anyone with this app or the official app can unlock it. Use a real physical lock.",
     cruise_label: "Cruise",
     cruise_on: "Cruise on",
     cruise_off: "Cruise off",
@@ -390,6 +391,7 @@ const i18n = {
     light_applied: v => `大灯已确认：${v}`,
     light_rejected: v => `大灯未生效（仍为 ${v}）`,
     light_night_hint: "天黑了 \u2014 要打开大灯吗？",
+    keyless_lock_warn: "\u26a0 这台无密钥滑板车的软件锁不是防盗锁。它的协议未加密，任何人用本应用或官方 App 都能解锁。请使用实体锁。",
     cruise_label: "定速巡航",
     cruise_on: "定速巡航已开",
     cruise_off: "定速巡航已关",
@@ -896,6 +898,12 @@ function applyProtocolUi(dev) {
   if (advNote) advNote.hidden = !(zyd && devMode);
   const note = $("credZydtechNote");
   if (note) note.hidden = !zyd;
+  // The keyless protocol is unencrypted, so its lock is not a security lock.
+  const keylessWarn = $("keylessLockWarn");
+  if (keylessWarn) {
+    keylessWarn.hidden = !zyd;
+    keylessWarn.textContent = t.keyless_lock_warn;
+  }
   renderWalkGearSetting(dev);
   renderNightLightSetting(dev);
   renderCustomRangeSetting(dev);
@@ -949,6 +957,7 @@ function applyStatic() {
   renderNightLightSetting(importedDevices[activeIndex]);
   renderCustomRangeSetting(importedDevices[activeIndex]);
   $("credZydtechNote").textContent = t.cred_zydtech;
+  $("keylessLockWarn").textContent = t.keyless_lock_warn;
   $("devicePickLabel").textContent = t.device_pick_label;
   $("deviceAddBtn").textContent = t.device_add;
   $("deviceRemoveBtn").textContent = t.device_remove;

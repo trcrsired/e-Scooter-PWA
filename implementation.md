@@ -104,8 +104,11 @@ to hide it again; the choice is remembered in `localStorage`):
   suggests turning it on (a toast plus a pulsing glow on the button): on the
   first dp-8 report, on connect after the first telemetry, and when the lock
   goes from locked to unlocked. A 60 s cooldown avoids double nagging, and a
-  per-profile **Night light reminder** toggle (default on) disables it. Below
-  them, a **Scooter controls**
+  per-profile **Night light reminder** toggle (default on) disables it. On the
+  keyless protocol a persistent warning under the controls states that the
+  software lock is not a security lock: the protocol is unencrypted, so this or
+  the official app can unlock the scooter, and a physical lock is required.
+  Below them, a **Scooter controls**
   panel holds the **start mode** selector (dp 16) and the **panel units**
   switch (dp 11 — the speed unit on the scooter's *own* display, `0` = km/h,
   `1` = mph, independent of the app's unit); both send directly and verify the

@@ -689,6 +689,18 @@ main { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
   color: var(--muted);
 }
 
+/* Security warning for the unencrypted keyless lock. */
+.ride-warning {
+  margin: 0 0 14px;
+  padding: 9px 12px;
+  border: 1px solid var(--warn);
+  border-radius: 12px;
+  background: rgba(194, 116, 10, 0.12);
+  color: var(--fg);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
 .lock-btn {
   width: 100%;
   display: flex;

@@ -42,7 +42,10 @@ scooter's datapoints.
 - **Lock & headlight** — 🔒 Locked / 🔓 Unlocked (dp 1) and 💡 On / 🔌 Off
   (dp 8) right on the Ride dashboard. A **Night light reminder** toggle per
   profile uses the phone's local time to suggest the headlight when you connect
-  or unlock between 18:00 and 06:00; it is on by default.
+  or unlock between 18:00 and 06:00; it is on by default. On the keyless
+  scooter a warning under the controls makes clear that the software lock is
+  **not** a security lock (the protocol is unencrypted and any app can unlock
+  it) and that a physical lock should be used.
 - **Cruise control** — a toggle for dp 13 on the Ride dashboard. dp 13 is the
   confirmed cruise-control enable setting. A collapsible "How cruise control
   works" note below the toggles explains the official procedure: hold the
