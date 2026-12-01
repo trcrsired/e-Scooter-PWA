@@ -129,6 +129,7 @@
     this._pendingRead = null;
     this._pendingWrite = null;
     this._limitAck = null;
+    this._displayEcho = null;
     this._rx = new Uint8Array(0);
     this._rxText = "";
     this._last = new Map();
@@ -471,6 +472,18 @@
             off++;
             continue;
           }
+          // The display answers a command with a status frame:
+          //   5A FA FF <fn> .. <value> A5 AF
+          // (an earlier 3-byte field may sit between <fn> and <value>). It is
+          // proof that the display took the command, so remember the last one.
+          const frame = buf.slice(off, end + 1);
+          if (frame.length >= 6 && frame[2] === 0xff) {
+            this._displayEcho = {
+              fn: frame[3] & 0xff,
+              value: frame[frame.length - 3] & 0xff,
+              at: Date.now(),
+            };
+          }
           off = end + 1;
           continue;
         }
@@ -629,6 +642,25 @@
     const p = Uint8Array.of(0x5a, 0xfa, fn & 0xff, 0x01, value & 0xff, 0xa5, 0xaf);
     this.log("→ aovo display fn " + (fn & 0xff) + " = " + (value & 0xff));
     return this._writeData(p);
+  };
+
+  // Wait for the display to echo a just-sent command. The echo is the display's
+  // acknowledgement that it took the command (and therefore applies the value);
+  // it is separate from the controller's own 0x17 reply, which this firmware
+  // never relays.
+  ZydtechBLE.prototype._waitDisplayEcho = function (fn, value, timeoutMs) {
+    const started = Date.now();
+    return new Promise(resolve => {
+      const tick = () => {
+        const e = this._displayEcho;
+        if (e && e.at >= started && e.fn === (fn & 0xff) && e.value === (value & 0xff)) {
+          return resolve(e);
+        }
+        if (Date.now() - started >= timeoutMs) return resolve(null);
+        setTimeout(tick, 40);
+      };
+      tick();
+    });
   };
 
   // Change the scooter's speed limit the way the official 365Scooter/AOVO app
@@ -1009,23 +1041,28 @@
       // AovoControl writes each parameter in its own 0x17 frame (one register
       // per frame), then mirrors it to the display with a display command. The
       // speed limit is register 0x20, scaled by 10 (km/h * 10, UI range 10..60).
-      const acked = [];
+      const confirmed = new Set();
       for (const item of todo) {
-        if (await this._modbusWriteRegisters(item.reg, [item.raw])) acked.push(item.key);
+        if (await this._modbusWriteRegisters(item.reg, [item.raw])) confirmed.add(item.key);
         await pause(150);
-        // AovoControl's setThrottleResponse / setBrakeResponse send
-        // displayFrame(1, value) / displayFrame(2, value) right after the
-        // register write. The display does not relay the controller's 0x17
-        // reply, and without this mirror the scooter can keep the old response
-        // even though the register write was accepted.
-        await this._sendDisplayFrame(ADV_DISPLAY_FN[item.key], item.value);
-        await pause(120);
+        const fn = ADV_DISPLAY_FN[item.key];
+        await this._sendDisplayFrame(fn, item.value);
+        // The display answers with 5A FA FF <fn> .. <value> A5 AF once it has
+        // taken the command. That is the same acknowledgement the S limit relies
+        // on, and on this firmware it is the only response the response
+        // registers get (the controller's 0x17 reply is never relayed).
+        const echo = await this._waitDisplayEcho(fn, item.value, 500);
+        if (echo) {
+          confirmed.add(item.key);
+          this.log("aovo display acknowledged fn " + fn + " = " + item.value);
+        } else {
+          this.log("aovo display: no echo for fn " + fn + " = " + item.value);
+        }
+        await pause(80);
       }
       // This display usually does not relay the 0x17 write reply. Try one fresh
-      // read of registers 9..12 so a change that did stick can be reported as
-      // confirmed instead of guessed. If the display answers with its cached
-      // block, the values simply stay "sent, not confirmed".
-      const confirmed = new Set(acked);
+      // read of registers 9..12 as a second check, in case the display answers
+      // it with the new values.
       try {
         const regs = await this._modbusReadRegisters(ADV_ACCEL_REG, 4, 700);
         if (regs && regs.length >= 2) {

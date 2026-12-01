@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.66";
+const APP_VERSION = "0.7.67";
 
 // -------------------------
 // 1. Localization dictionary
@@ -2692,8 +2692,8 @@ function onModeClick(b) {
       setTimeout(() => {
         if (gearExpect && gearExpect.value === b.value) {
           gearExpect = null;
-          log("gear read-back: no report after 3 s");
-          toast(t.gear_rejected(MODE_ICONS[b.key] + " " + MODE_LABELS[b.key]()));
+          log("gear read-back: no matching report after 3 s");
+          toast(t.gear_rejected(gearLabel(currentGear === null ? b.value : currentGear)));
         }
       }, 3000);
     });
@@ -2705,15 +2705,14 @@ function updateGear(id, v, type) {
   const vk = String(v).toLowerCase();
   currentGear = GEAR_ALIASES[vk] || GEAR_ALIASES[String(Number(v))] || null;
   for (const b of MODE_BTNS) $(b.id).classList.toggle("is-active", b.key === currentGear);
-  // Verify against the write we just issued (only real reports reach here).
-  if (gearExpect && Date.now() - gearExpect.at < 8000) {
-    const want = gearExpect.value;
+  // The display streams continuously, so the first report after a control frame
+  // can still be one that was already in flight with the old gear. Only a
+  // matching report confirms the change; onModeClick's 3 s timer is the failure
+  // path, so do not reject a stale report here.
+  if (gearExpect && Number(v) === Number(gearExpect.value)) {
     gearExpect = null;
-    const ok = Number(v) === Number(want);
-    log(ok
-      ? "gear read-back: dp 15 = " + v + " — scooter applied the change"
-      : "gear read-back: dp 15 = " + v + " (asked for " + want + ") — scooter did NOT apply the change");
-    toast(ok ? t.gear_applied(gearLabel(v)) : t.gear_rejected(gearLabel(v)));
+    log("gear read-back: dp 15 = " + v + " — scooter applied the change");
+    toast(t.gear_applied(gearLabel(v)));
   }
 }
 
@@ -2832,7 +2831,16 @@ function onLightClick() {
   const want = currentLight ? 0 : 1; // toggle
   const label = want ? t.light_on_label() : t.light_off_label();
   requestSend(HEADLIGHT_DP, headlightType || DT.BOOL, want, label, null,
-    () => { lightExpect = { value: want, at: Date.now() }; });
+    () => {
+      lightExpect = { value: want, at: Date.now() };
+      setTimeout(() => {
+        if (lightExpect && lightExpect.value === want) {
+          lightExpect = null;
+          log("headlight read-back: no matching report after 3 s");
+          toast(t.light_rejected(currentLight ? t.light_on : t.light_off));
+        }
+      }, 3000);
+    });
 }
 
 function updateHeadlight(id, v, type) {
@@ -2842,17 +2850,13 @@ function updateHeadlight(id, v, type) {
   currentLight = (typeof v === "boolean") ? v : !!Number(v);
   renderLight();
   if (!headlightSeen) { headlightSeen = true; maybeSuggestHeadlight(); }
-  if (lightExpect && Date.now() - lightExpect.at < 8000) {
-    const want = lightExpect.value;
+  // Only a matching report confirms the write; an in-flight frame can still
+  // carry the old state, and onLightClick's 3 s timer is the failure path.
+  const got = currentLight ? 1 : 0;
+  if (lightExpect && got === lightExpect.value) {
     lightExpect = null;
-    const got = currentLight ? 1 : 0;
-    const ok = got === want;
-    log(ok
-      ? "headlight read-back: dp 8 = " + got + " — scooter applied it"
-      : "headlight read-back: dp 8 = " + got + " (asked for " + want + ") — scooter did NOT apply it");
-    toast(ok
-      ? t.light_applied(got ? t.light_on : t.light_off)
-      : t.light_rejected(got ? t.light_on : t.light_off));
+    log("headlight read-back: dp 8 = " + got + " — scooter applied it");
+    toast(t.light_applied(got ? t.light_on : t.light_off));
   }
 }
 $("lightBtn").addEventListener("click", onLightClick);
@@ -2883,7 +2887,16 @@ function onCruiseClick() {
   const want = currentCruise ? 0 : 1; // toggle
   const label = want ? t.cruise_on : t.cruise_off;
   requestSend(CRUISE_DP, cruiseType || DT.BOOL, want, label, null,
-    () => { cruiseExpect = { value: want, at: Date.now() }; });
+    () => {
+      cruiseExpect = { value: want, at: Date.now() };
+      setTimeout(() => {
+        if (cruiseExpect && cruiseExpect.value === want) {
+          cruiseExpect = null;
+          log("cruise read-back: no matching report after 3 s");
+          toast(t.cruise_rejected(currentCruise ? t.cruise_on : t.cruise_off));
+        }
+      }, 3000);
+    });
 }
 
 function updateCruise(id, v, type) {
@@ -2892,17 +2905,13 @@ function updateCruise(id, v, type) {
   if (v == null) return;
   currentCruise = (typeof v === "boolean") ? v : !!Number(v);
   renderCruise();
-  if (cruiseExpect && Date.now() - cruiseExpect.at < 8000) {
-    const want = cruiseExpect.value;
+  // Only a matching report confirms the write; an in-flight frame can still
+  // carry the old state, and onCruiseClick's 3 s timer is the failure path.
+  const got = currentCruise ? 1 : 0;
+  if (cruiseExpect && got === cruiseExpect.value) {
     cruiseExpect = null;
-    const got = currentCruise ? 1 : 0;
-    const ok = got === want;
-    log(ok
-      ? "cruise read-back: dp 13 = " + got + " — scooter applied it"
-      : "cruise read-back: dp 13 = " + got + " (asked for " + want + ") — scooter did NOT apply it");
-    toast(ok
-      ? t.cruise_applied(got ? t.cruise_on : t.cruise_off)
-      : t.cruise_rejected(got ? t.cruise_on : t.cruise_off));
+    log("cruise read-back: dp 13 = " + got + " — scooter applied it");
+    toast(t.cruise_applied(got ? t.cruise_on : t.cruise_off));
   }
 }
 $("cruiseBtn").addEventListener("click", onCruiseClick);
@@ -2933,7 +2942,16 @@ function onStartModeChange() {
   const sel = $("startSelect");
   const want = Number(sel.value);
   requestSend(START_MODE_DP, startModeType || DT.ENUM, want, startModeLabel(want), () => renderStartMode(),
-    () => { startModeExpect = { value: want, at: Date.now() }; });
+    () => {
+      startModeExpect = { value: want, at: Date.now() };
+      setTimeout(() => {
+        if (startModeExpect && startModeExpect.value === want) {
+          startModeExpect = null;
+          log("start mode read-back: no matching report after 3 s");
+          toast(t.start_rejected(startModeLabel(currentStartMode === null ? want : currentStartMode)));
+        }
+      }, 3000);
+    });
   $("startStatus").textContent = t.start_sent;
   setTimeout(() => { $("startStatus").textContent = ""; }, 2500);
 }
@@ -2945,15 +2963,12 @@ function updateStartMode(id, v, type) {
   if (v == null) return;
   currentStartMode = Number(v);
   renderStartMode();
-  if (startModeExpect && Date.now() - startModeExpect.at < 8000) {
-    const want = startModeExpect.value;
+  // Only a matching report confirms the write; an in-flight frame can still
+  // carry the old value, and onStartModeChange's 3 s timer is the failure path.
+  if (startModeExpect && currentStartMode === startModeExpect.value) {
     startModeExpect = null;
-    const ok = currentStartMode === want;
-    log(ok
-      ? "start mode read-back: dp 16 = " + currentStartMode + " — scooter applied it"
-      : "start mode read-back: dp 16 = " + currentStartMode + " (asked for " + want + ") — scooter did NOT apply it");
-    toast(ok ? t.start_applied(startModeLabel(currentStartMode))
-      : t.start_rejected(startModeLabel(currentStartMode)));
+    log("start mode read-back: dp 16 = " + currentStartMode + " — scooter applied it");
+    toast(t.start_applied(startModeLabel(currentStartMode)));
   }
 }
 
@@ -2981,7 +2996,16 @@ function onPanelUnitChange() {
   const sel = $("panelUnitSelect");
   const want = Number(sel.value);
   requestSend(PANEL_UNIT_DP, DT.BOOL, want, panelUnitLabel(want), () => renderPanelUnit(),
-    () => { panelUnitExpect = { value: want, at: Date.now() }; });
+    () => {
+      panelUnitExpect = { value: want, at: Date.now() };
+      setTimeout(() => {
+        if (panelUnitExpect && panelUnitExpect.value === want) {
+          panelUnitExpect = null;
+          log("panel unit read-back: no matching report after 3 s");
+          toast(t.panel_unit_rejected(panelUnitLabel(currentPanelUnit === null ? want : currentPanelUnit)));
+        }
+      }, 3000);
+    });
   $("panelUnitStatus").textContent = t.panel_unit_sent;
   setTimeout(() => { $("panelUnitStatus").textContent = ""; }, 2500);
 }
@@ -2992,15 +3016,12 @@ function updatePanelUnit(id, v, type) {
   if (v == null) return;
   currentPanelUnit = (typeof v === "boolean") ? (v ? 1 : 0) : (Number(v) ? 1 : 0);
   renderPanelUnit();
-  if (panelUnitExpect && Date.now() - panelUnitExpect.at < 8000) {
-    const want = panelUnitExpect.value;
+  // Only a matching report confirms the write; an in-flight frame can still
+  // carry the old value, and onPanelUnitChange's 3 s timer is the failure path.
+  if (panelUnitExpect && currentPanelUnit === panelUnitExpect.value) {
     panelUnitExpect = null;
-    const ok = currentPanelUnit === want;
-    log(ok
-      ? "panel unit read-back: dp 11 = " + currentPanelUnit + " — scooter applied it"
-      : "panel unit read-back: dp 11 = " + currentPanelUnit + " (asked for " + want + ") — scooter did NOT apply it");
-    toast(ok ? t.panel_unit_applied(panelUnitLabel(currentPanelUnit))
-      : t.panel_unit_rejected(panelUnitLabel(currentPanelUnit)));
+    log("panel unit read-back: dp 11 = " + currentPanelUnit + " — scooter applied it");
+    toast(t.panel_unit_applied(panelUnitLabel(currentPanelUnit)));
   }
 }
 
