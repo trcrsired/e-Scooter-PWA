@@ -80,7 +80,9 @@ to hide it again; the choice is remembered in `localStorage`):
   (🚶 Walk / 🍃 Eco / 🛴 行驶 / ⚡ 运动) shows
   the current ride mode from the gear datapoint (dp 15) and lets you switch it
   (**sent immediately, no confirmation gate** — switching gear is a routine,
-  reversible action). A **lock toggle** (dp 1 — the scooter's
+  reversible action). Walk is hidden by a per-profile **Disable Walk gear**
+  toggle in Settings; it defaults to on for the keyless three-gear protocol
+  (the control frame has no Walk position) and off for Tuya. A **lock toggle** (dp 1 — the scooter's
   lock boolean, shown as 🔒 Locked / 🔓 Unlocked), a **headlight toggle**
   (dp 8, 💡 On / 🔌 Off) and a **Cruise** toggle (dp 13 — see *Datapoint
   notes*) sit side by side right under the hero. When the app

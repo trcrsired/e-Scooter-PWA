@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.58";
+const APP_VERSION = "0.7.59";
 
 // -------------------------
 // 1. Localization dictionary
@@ -163,6 +163,8 @@ const i18n = {
     protocol_tuya: "Tuya BLE (keyed)",
     protocol_zydtech: "AOVO / Zydtech (keyless)",
     cred_zydtech: "No key is needed for the AOVO / Zydtech protocol. The app connects directly and speaks the same MODBUS-style frames as the AovoPRO / 365Scooter apps.",
+    walk_hide_label: "Disable Walk gear",
+    walk_hide_note: "Hide the Walk gear in the Ride selector. On by default for the keyless scooter, which only has Eco / D / S.",
     raw_title: "Raw BLE frame",
     raw_hint: "Debug only: send hex bytes to F1F1, or a literal AT command to F2F1. The normal controls above are safer.",
     raw_target_data: "Data F1F1",
@@ -396,6 +398,8 @@ const i18n = {
     protocol_tuya: "Tuya BLE（带密钥）",
     protocol_zydtech: "AOVO / Zydtech（无密钥）",
     cred_zydtech: "AOVO / Zydtech 协议不需要密钥。应用会直接连接，并使用与 AovoPRO / 365Scooter 相同的 MODBUS 风格帧。",
+    walk_hide_label: "禁用步行档",
+    walk_hide_note: "在骑行界面的档位选择中隐藏步行档。无密钥车型只有 Eco / D / S 三档，默认开启。",
     raw_title: "原始 BLE 帧",
     raw_hint: "仅调试用：向 F1F1 发送十六进制字节，或向 F2F1 发送 AT 命令。正常控制请使用上方控件。",
     raw_target_data: "数据 F1F1",
@@ -601,6 +605,29 @@ function loadProtocolInput(dev) {
   if (!sel) return;
   sel.value = configuredProtocol(dev);
 }
+// Walk gear visibility is per profile. The keyless scooter has three gears, so
+// Walk is hidden there by default; the Settings toggle lets the rider disable
+// Walk on any scooter instead of relying on that automatic rule.
+function walkHidden(dev) {
+  const d = dev || importedDevices[activeIndex] || {};
+  if (typeof d.hideWalk === "boolean") return d.hideWalk;
+  return connectedProtocol === "zydtech" || effectiveProtocol(d) === "zydtech";
+}
+function renderWalkGearSetting(dev) {
+  const el = $("hideWalkToggle");
+  if (!el) return;
+  el.checked = walkHidden(dev);
+  const label = $("hideWalkLabel");
+  if (label) label.textContent = t.walk_hide_label;
+  const note = $("hideWalkNote");
+  if (note) note.textContent = t.walk_hide_note;
+}
+$("hideWalkToggle") && $("hideWalkToggle").addEventListener("change", () => {
+  const dev = importedDevices[activeIndex];
+  if (!dev) return;
+  updateActiveDevice({ hideWalk: $("hideWalkToggle").checked });
+  buildModeButtons();
+});
 // Hide the Tuya credential fields for the keyless AOVO/Zydtech protocol. The
 // auto-off datapoint is Tuya-only, so that section is hidden too.
 function applyProtocolUi(dev) {
@@ -632,6 +659,7 @@ function applyProtocolUi(dev) {
   }
   const note = $("credZydtechNote");
   if (note) note.hidden = !zyd;
+  renderWalkGearSetting(dev);
   const offField = $("offlineLabel") && $("offlineLabel").closest(".field");
   const offActions = $("offlineSaveBtn") && $("offlineSaveBtn").closest(".sheet-actions");
   if (offField) offField.hidden = zyd;
@@ -675,6 +703,7 @@ function applyStatic() {
   $("protocolSelect").options[0].textContent = t.protocol_auto;
   $("protocolSelect").options[1].textContent = t.protocol_tuya;
   $("protocolSelect").options[2].textContent = t.protocol_zydtech;
+  renderWalkGearSetting(importedDevices[activeIndex]);
   $("credZydtechNote").textContent = t.cred_zydtech;
   $("devicePickLabel").textContent = t.device_pick_label;
   $("deviceAddBtn").textContent = t.device_add;
@@ -1049,6 +1078,7 @@ function selectDevice(i) {
   persistDevices();
   populateDeviceSelect();
   loadDeviceIntoForm(dev);
+  buildModeButtons();   // Walk visibility follows this profile's setting
   localStorage.setItem(LS_KEY, keyInput.value);
   localStorage.setItem(LS_DEVID, devIdInput.value);
   localStorage.setItem(LS_UUID, uuidInput.value);
@@ -1089,6 +1119,8 @@ function mergeImported(dev, i) {
   if (!out.profile) out.profile = DEFAULT_MODEL;
   if (!out.protocol) out.protocol = "auto";
   if (dev.speeds && typeof dev.speeds === "object") out.speeds = dev.speeds;
+  if (dev.adv && typeof dev.adv === "object") out.adv = dev.adv;
+  if (typeof dev.hideWalk === "boolean") out.hideWalk = dev.hideWalk;
   if (dev.ranges && typeof dev.ranges === "object") out.ranges = dev.ranges;
   if (Number.isFinite(Number(dev.offline_min))) out.offline_min = Number(dev.offline_min);
   return out;
@@ -2442,10 +2474,10 @@ function gearLabel(v) {
 }
 
 function buildModeButtons() {
-  const zyd = connectedProtocol === "zydtech";
+  const hideWalk = walkHidden(importedDevices[activeIndex]);
   for (const b of MODE_BTNS) {
     const btn = $(b.id);
-    if (zyd && b.key === "walk") { btn.hidden = true; continue; }
+    if (hideWalk && b.key === "walk") { btn.hidden = true; continue; }
     btn.hidden = false;
     btn.textContent = "";
     const ic = document.createElement("span");
@@ -2461,7 +2493,7 @@ function buildModeButtons() {
   // The CSS grid has four columns; shrink it when Walk is hidden so the three
   // remaining modes fill the row instead of leaving an empty gap.
   const seg = $("modeSeg");
-  if (seg) seg.style.gridTemplateColumns = "repeat(" + (zyd ? 3 : 4) + ", 1fr)";
+  if (seg) seg.style.gridTemplateColumns = "repeat(" + (hideWalk ? 3 : 4) + ", 1fr)";
 }
 function onModeClick(b) {
   if (!tuya) { toast(t.status_disconnected); return; }
