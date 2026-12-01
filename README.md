@@ -29,8 +29,10 @@ scooter's datapoints.
 - **Wake lock** — a "Keep screen on" toggle under the speed hero prevents the
   phone from locking while riding.
 - **Ride-mode switch** — 🚶 Walk / 🍃 Eco / 🛴 D / ⚡ S, straight from the main UI.
-  A **Disable Walk gear** toggle in Settings hides Walk per profile; it is on by
-  default for the keyless three-gear scooter and off for the keyed one.
+  Each gear shows its configured maximum speed under the button, in the app's
+  current speed unit (Walk is fixed at 6 km/h). A **Disable Walk gear** toggle in Settings hides Walk per
+  profile; it is on by default for the keyless three-gear scooter and off for
+  the keyed one.
 - **Lock & headlight** — 🔒 Locked / 🔓 Unlocked (dp 1) and 💡 On / 🔌 Off
   (dp 8) right on the Ride dashboard; it nags you to switch the headlight on
   when you connect after dark (18:00–06:00).

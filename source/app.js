@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.68";
+const APP_VERSION = "0.7.69";
 
 // -------------------------
 // 1. Localization dictionary
@@ -1432,6 +1432,7 @@ function updateSpeedFromDp(id, value) {
     el.value = String(Math.max(d.min, Math.min(d.max, n)));
     renderSpeedVal(key);
   }
+  renderModeLimits();
 }
 
 $("speedSaveBtn").addEventListener("click", async () => {
@@ -1452,6 +1453,7 @@ $("speedSaveBtn").addEventListener("click", async () => {
   }
 
   updateActiveDevice({ speeds: next });
+  renderModeLimits();
 
   const savedOnly = () => {
     $("speedStatus").textContent = t.speed_saved;
@@ -2417,6 +2419,7 @@ function setUnit(u) {
   $("rideTripUnit").textContent = UNITS[u].distLabel;
   for (const [id, e] of rideCards) if (e.raw !== undefined) updateRideCard(id, e.raw);
   Geo.render();
+  renderModeLimits();
   if (typeof updateWarnUi === "function") updateWarnUi();
 }
 for (const [u, b] of Object.entries(unitBtns)) b.onclick = () => setUnit(u);
@@ -2655,6 +2658,7 @@ const MODE_BTNS = [
   { key: "s", id: "modeS", value: 3 },
 ];
 const MODE_ICONS = { walk: "🚶", eco: "🍃", d: "🛴", s: "⚡" };
+const WALK_LIMIT_KMH = 6; // the scooter's fixed Walk-assist speed
 const MODE_LABELS = { walk: () => t.mode_walk, eco: () => t.mode_eco, d: () => t.mode_d, s: () => t.mode_s };
 const GEAR_ALIASES = {
   "0": "walk", walk: "walk", pedestrian: "walk",
@@ -2670,6 +2674,36 @@ let gearExpect = null;
 function gearLabel(v) {
   const key = GEAR_ALIASES[String(v).toLowerCase()] || GEAR_ALIASES[String(Number(v))];
   return key ? MODE_ICONS[key] + " " + MODE_LABELS[key]() : t.mode_unknown(v);
+}
+
+// The max speed configured for each gear: the value the scooter reported for
+// dp 101/102/103 when known, otherwise the profile's model/custom range.
+function gearLimitKmh(dev, key) {
+  if (key === "walk") return WALK_LIMIT_KMH;
+  const s = dev && dev.speeds ? Number(dev.speeds[key]) : NaN;
+  if (Number.isFinite(s) && s > 0) return Math.round(s);
+  const r = speedRange(dev, key);
+  return Math.round(r.max);
+}
+function renderModeLimits() {
+  const dev = importedDevices[activeIndex] || {};
+  const u = UNITS[unit];
+  for (const b of MODE_BTNS) {
+    const btn = $(b.id);
+    if (!btn) continue;
+    let el = btn.querySelector(".mode-limit");
+    const kmh = gearLimitKmh(dev, b.key);
+    if (kmh === null) {
+      if (el) el.remove();
+      continue;
+    }
+    if (!el) {
+      el = document.createElement("span");
+      el.className = "mode-limit";
+      btn.appendChild(el);
+    }
+    el.textContent = String(Math.round(kmh * u.speed));
+  }
 }
 
 function buildModeButtons() {
@@ -2694,6 +2728,7 @@ function buildModeButtons() {
   // remaining modes fill the row instead of leaving an empty gap.
   const seg = $("modeSeg");
   if (seg) seg.style.gridTemplateColumns = "repeat(" + (hideWalk ? 3 : 4) + ", 1fr)";
+  renderModeLimits();
 }
 function onModeClick(b) {
   if (!tuya) { toast(t.status_disconnected); return; }
