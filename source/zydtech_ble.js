@@ -120,8 +120,14 @@
     // Controller parameters (read from the ESC in UF mode; 1..10 for the
     // responses, km/h for the single speed limit).
     this.adv = { accel: null, brake: null, limit: null };
+    // Every controller register the display has relayed, keyed by register
+    // address. The display often pushes a cached parameter block right after UF
+    // mode starts, before the app asks for anything; those values are real and
+    // are the only ones some firmware ever delivers.
+    this.escRegs = {};
     this._busy = false;
     this._pendingRead = null;
+    this._pendingWrite = null;
     this._rx = new Uint8Array(0);
     this._rxText = "";
     this._last = new Map();
@@ -240,6 +246,7 @@
     }
 
     this.connected = true;
+    this.escRegs = {};
     this.log("notifications started; running AovoPRO startup sequence");
     await this._startup();
     this.log("requesting telemetry");
@@ -259,6 +266,12 @@
       this._pendingRead = null;
       pending.resolve(null);
     }
+    if (this._pendingWrite) {
+      const pending = this._pendingWrite;
+      this._pendingWrite = null;
+      pending.resolve(false);
+    }
+    this.escRegs = {};
     if (this._keepTimer) { clearInterval(this._keepTimer); this._keepTimer = null; }
     this._writeChain = Promise.resolve();
     try { this.dataNotifyChar && this.dataNotifyChar.removeEventListener("characteristicvaluechanged", this._onDataNotify); } catch (_) {}
@@ -400,32 +413,34 @@
     while (off < buf.length) {
       const head = buf[off];
 
-      // Replies to our MODBUS 0x03 register read:
-      //   01 03 <startAddrHi> <startAddrLo> <byteCount> <data…> <crcLo> <crcHi>
-      // The two address bytes are repeated in the reply, so the byte count is
-      // at offset 4 and the data starts at offset 5. Accept the monitor heads
-      // too: on a custom-head firmware the ESC reply may carry the same head.
-      const readHead = head === HEAD_ESC || MONITOR_HEADERS.has(head);
-      if (readHead && this._pendingRead) {
-        if (buf.length - off < 7) break;
-        const count = buf[off + 4];
-        const total = 7 + count;
-        if (total >= 9 && total <= 64) {
-          if (buf.length - off < total) break;
-          const frame = buf.slice(off, off + total);
-          const want = (frame[total - 2] & 0xff) | ((frame[total - 1] & 0xff) << 8);
-          const got = crc16(frame.subarray(0, total - 2));
-          if (got === want) {
-            this.log("← aovo esc " + hex(frame));
-            const regs = [];
-            for (let i = 0; i + 1 < count; i += 2) regs.push(u16(frame, 5 + i));
-            const pending = this._pendingRead;
-            this._pendingRead = null;
-            if (pending) pending.resolve(regs);
-            off += total;
-            continue;
-          }
-          if (head === HEAD_ESC) {
+      // Replies from the ESC in UF mode. Both shapes repeat the first register
+      // address after the function code (this display is not plain MODBUS):
+      //   01 03 <startHi> <startLo> <byteCount> <data…> <crcLo> <crcHi>
+      //   01 17 <startHi> <startLo> <byteCount> <data…> <crcLo> <crcHi>
+      if (head === HEAD_ESC && buf.length - off >= 7) {
+        const fn = buf[off + 1];
+        if (fn === 0x03 || fn === 0x17) {
+          const count = buf[off + 4];
+          const total = 7 + count;
+          if (count >= 2 && (count & 1) === 0 && total <= 64) {
+            if (buf.length - off < total) break;
+            const frame = buf.slice(off, off + total);
+            const want = (frame[total - 2] & 0xff) | ((frame[total - 1] & 0xff) << 8);
+            const got = crc16(frame.subarray(0, total - 2));
+            if (got === want) {
+              const start = (frame[2] << 8) | frame[3];
+              const regs = [];
+              for (let i = 0; i < count; i += 2) regs.push(u16(frame, 5 + i));
+              this.log("← aovo esc " + hex(frame));
+              this._absorbEscRegs(start, regs);
+              const pending = fn === 0x03 ? this._pendingRead : this._pendingWrite;
+              if (pending && pending.addr === start) {
+                if (fn === 0x03) this._pendingRead = null; else this._pendingWrite = null;
+                pending.resolve(fn === 0x03 ? regs : true);
+              }
+              off += total;
+              continue;
+            }
             this.log("aovo esc reply CRC mismatch: " + hex(frame) + " (crc " + got.toString(16) + " vs " + want.toString(16) + ")");
           }
         }
@@ -646,7 +661,14 @@
   const ADV_LIMIT_SCALE = 10;
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-  ZydtechBLE.prototype._modbusWriteRegisters = async function (addr, values) {
+  ZydtechBLE.prototype._absorbEscRegs = function (start, regs) {
+    for (let i = 0; i < regs.length; i++) {
+      const addr = start + i;
+      if (addr >= 0 && addr < 0x100) this.escRegs[addr] = regs[i];
+    }
+  };
+
+  ZydtechBLE.prototype._modbusWriteRegisters = async function (addr, values, timeoutMs) {
     const n = values.length;
     const p = new Uint8Array(13 + n * 2);
     p[0] = ESC_ADDR;
@@ -667,8 +689,26 @@
     const crc = crc16(p.subarray(0, 11 + n * 2));
     p[11 + n * 2] = crc & 0xff;
     p[12 + n * 2] = (crc >> 8) & 0xff;
-    this.log("→ aovo esc " + hex(p));
-    await this._writeData(p);
+    // The controller answers a 0x17 write with 01 17 <addr> <byteCount> …
+    // Waiting for that answer is the only way to know the write was applied:
+    // the display happily accepts the frame and forwards nothing on some
+    // firmware, so a successful GATT write means nothing by itself.
+    return new Promise((resolve, reject) => {
+      const finish = ok => {
+        clearTimeout(timer);
+        if (this._pendingWrite === pending) this._pendingWrite = null;
+        resolve(ok);
+      };
+      const timer = setTimeout(() => finish(false), timeoutMs || 700);
+      const pending = { addr, resolve: () => finish(true) };
+      this._pendingWrite = pending;
+      this.log("→ aovo esc " + hex(p));
+      this._writeData(p).catch(err => {
+        clearTimeout(timer);
+        if (this._pendingWrite === pending) this._pendingWrite = null;
+        reject(err);
+      });
+    });
   };
 
   ZydtechBLE.prototype._modbusReadRegisters = function (addr, count, timeoutMs) {
@@ -689,7 +729,7 @@
         resolve(regs);
       };
       const timer = setTimeout(() => finish(null), timeoutMs || 800);
-      const pending = { resolve: finish, reject };
+      const pending = { addr, resolve: finish };
       this._pendingRead = pending;
       this.log("→ aovo esc " + hex(p));
       this._writeData(p).catch(err => {
@@ -737,39 +777,46 @@
       // register 10 (byte 20). Reading only registers 9..10 is ignored by some
       // firmware, so mirror the vendor's chunk. Retry once: the first request
       // after entering UF mode is sometimes dropped while the display settles.
-      let regs = await this._modbusReadRegisters(0, 16, 800);
-      if (!regs || regs.length < 11) {
-        this.log("aovo response read: no reply, retrying");
-        await pause(200);
-        regs = await this._modbusReadRegisters(0, 16, 1200);
+      // The display usually pushes its cached parameter block by itself as soon
+      // as UF mode starts (it is answering its own cached queries), which is
+      // faster and more reliable than waiting for our own reads to be relayed.
+      const known = k => Number.isFinite(this.escRegs[k]);
+      if (!(known(ADV_ACCEL_REG) && known(ADV_BRAKE_REG) && known(ADV_LIMIT_REG))) {
+        let regs = await this._modbusReadRegisters(0, 16, 700);
+        if (!regs || regs.length < 11) {
+          this.log("aovo response read: no reply, retrying");
+          await pause(200);
+          regs = await this._modbusReadRegisters(0, 16, 900);
+        }
+        // The speed limit lives in the controller's register 0x20, outside the
+        // first 16-register block; AovoPRO indexes it from its whole parameter
+        // map. Read it directly, as the ZydDash tool does.
+        let limitRegs = await this._modbusReadRegisters(ADV_LIMIT_REG, 1, 500);
+        if (!limitRegs || !limitRegs.length) {
+          await pause(150);
+          limitRegs = await this._modbusReadRegisters(ADV_LIMIT_REG, 1, 700);
+        }
       }
-      if (!regs || regs.length < 11) {
-        // Some firmware only answers a direct two-register read.
-        const direct = await this._modbusReadRegisters(ADV_ACCEL_REG, 2, 1000);
-        if (direct && direct.length >= 2) regs = direct.slice();
-      }
-      // The speed limit lives in the controller's register 0x20, outside the
-      // first 16-register block; AovoPRO indexes it from its whole parameter
-      // map. Read it directly, as the ZydDash tool does.
-      let limitRegs = await this._modbusReadRegisters(ADV_LIMIT_REG, 1, 800);
-      if (!limitRegs || !limitRegs.length) {
-        await pause(150);
-        limitRegs = await this._modbusReadRegisters(ADV_LIMIT_REG, 1, 1000);
-      }
+      // Whatever the display relayed — including the cached block it pushes by
+      // itself when UF mode starts — is real controller data, so prefer the
+      // per-register cache over the (often ignored) reply to our own request.
+      const raw = k => this.escRegs[k];
       const out = {};
-      if (regs && regs.length >= 2) {
-        const clamp = v => Math.max(1, Math.min(10, Math.round(v / ADV_SCALE)));
-        // The 16-register reply is indexed from register 0; the fallback read
-        // starts at register 9, so its two values are at 0 and 1.
-        const accelRaw = regs.length > ADV_BRAKE_REG ? regs[ADV_ACCEL_REG] : regs[0];
-        const brakeRaw = regs.length > ADV_BRAKE_REG ? regs[ADV_BRAKE_REG] : regs[1];
-        this.adv.accel = clamp(accelRaw);
-        this.adv.brake = clamp(brakeRaw);
+      const accelRaw = raw(ADV_ACCEL_REG);
+      const brakeRaw = raw(ADV_BRAKE_REG);
+      // 0 means "the display echoed a register it does not have", not a real
+      // response setting (the controller stores 3000..30000).
+      if (accelRaw > 0 && brakeRaw > 0) {
+        // AovoPRO's parsingParams: (raw * 10) / 30000, integer division.
+        const scale = v => Math.max(1, Math.min(10, Math.floor((v * 10) / (ADV_SCALE * 10)) || 0));
+        this.adv.accel = scale(accelRaw);
+        this.adv.brake = scale(brakeRaw);
         out.accel = this.adv.accel;
         out.brake = this.adv.brake;
       }
-      if (limitRegs && limitRegs.length) {
-        const kmh = Math.round(limitRegs[0] / ADV_LIMIT_SCALE);
+      const limitRaw = raw(ADV_LIMIT_REG);
+      if (Number.isFinite(limitRaw) && limitRaw > 0) {
+        const kmh = Math.round(limitRaw / ADV_LIMIT_SCALE);
         if (Number.isFinite(kmh) && kmh > 0) {
           this.adv.limit = kmh;
           out.limit = kmh;
@@ -797,21 +844,28 @@
       // AovoPRO writes each parameter in its own 0x17 frame (one register per
       // frame), with a short settle time between them. The speed limit is
       // register 0x20, scaled by 10 (km/h * 10, UI range 10..60).
-      await this._modbusWriteRegisters(ADV_ACCEL_REG, [accel * ADV_SCALE]);
+      const acked = [];
+      if (await this._modbusWriteRegisters(ADV_ACCEL_REG, [accel * ADV_SCALE])) acked.push("accel");
       await pause(150);
-      await this._modbusWriteRegisters(ADV_BRAKE_REG, [brake * ADV_SCALE]);
+      if (await this._modbusWriteRegisters(ADV_BRAKE_REG, [brake * ADV_SCALE])) acked.push("brake");
       await pause(150);
-      if (hasLimit) {
-        await this._modbusWriteRegisters(ADV_LIMIT_REG, [limit * ADV_LIMIT_SCALE]);
-        await pause(150);
+      if (hasLimit && await this._modbusWriteRegisters(ADV_LIMIT_REG, [limit * ADV_LIMIT_SCALE])) acked.push("limit");
+      // The display accepts every frame on F1F1 even when it never forwards it
+      // to the motor controller, so only report what the controller echoed
+      // back. Otherwise the UI would claim a change that did not happen.
+      if (!acked.length) {
+        this.log("aovo controller: no acknowledgement from the motor controller");
+        throw new Error("the motor controller did not acknowledge the change");
       }
-      this.adv.accel = accel;
-      this.adv.brake = brake;
-      if (hasLimit) this.adv.limit = limit;
-      this.log("→ aovo controller set: accel " + accel + "/10, brake " + brake + "/10" +
-        (hasLimit ? ", speed limit " + limit + " km/h" : ""));
-      const out = { accel, brake };
-      if (hasLimit) out.limit = limit;
+      const out = {};
+      if (acked.includes("accel")) { this.adv.accel = accel; out.accel = accel; }
+      if (acked.includes("brake")) { this.adv.brake = brake; out.brake = brake; }
+      if (acked.includes("limit")) { this.adv.limit = limit; out.limit = limit; }
+      this.log("→ aovo controller set: " + acked.map(k =>
+        k + " " + (k === "limit" ? limit + " km/h" : { accel, brake }[k] + "/10")).join(", "));
+      if (acked.length < (hasLimit ? 3 : 2)) {
+        this.log("aovo controller: some registers were not acknowledged");
+      }
       return out;
     });
   };

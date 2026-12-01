@@ -56,7 +56,10 @@ scooter's datapoints.
   speed limit (controller register `0x20`, value = km/h × 10). They are written
   in UF mode and read back when Settings is opened; the last read is cached per
   profile so the sliders are not blank offline. This is refused while the
-  scooter is moving.
+  scooter is moving. A slider is only treated as applied when the motor
+  controller echoes the new value back — the display accepts the frame even when
+  it never relays it, so a change it does not answer is reported as such
+  instead of pretending it was saved.
 - **Start mode** — choose how the scooter pulls away (dp 16) right on the Ride
   dashboard: start directly on the throttle, or run/push to start.
 - **Panel units** — switch the speed unit shown on the scooter's *own* display

@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.55";
+const APP_VERSION = "0.7.56";
 
 // -------------------------
 // 1. Localization dictionary
@@ -205,8 +205,10 @@ const i18n = {
     adv_limit: "Speed limit (km/h)",
     adv_save: "Save response",
     adv_saved: "Response saved",
+    adv_partial: "Saved; some values were not acknowledged",
+    adv_not_confirmed: "The motor controller did not acknowledge the change",
     adv_reading: "Reading current values…",
-    adv_read_failed: "Could not read the response values",
+    adv_read_failed: "Could not read the controller values",
     range_warn_title: "Change the allowed range?",
     range_warn_body: "You are changing the allowed speed range of a riding mode. Setting a high maximum can make the scooter go dangerously fast — beyond what it can safely brake or handle. Only change this if you know your scooter's limits. Continue?",
     range_warn_ok: "I understand \u2014 change it",
@@ -436,8 +438,10 @@ const i18n = {
     adv_limit: "限速（km/h）",
     adv_save: "保存响应",
     adv_saved: "响应已保存",
+    adv_partial: "部分已保存，控制器未确认其余项",
+    adv_not_confirmed: "电机控制器未确认此次修改",
     adv_reading: "正在读取当前值…",
-    adv_read_failed: "无法读取响应值",
+    adv_read_failed: "无法读取控制器参数",
     range_warn_title: "更改允许范围？",
     range_warn_body: "你正在更改某个骑行模式的允许速度范围。设置过高的上限会使滑板车达到危险的高速，超出其安全制动与操控能力。仅当你了解自己滑板车的限速时才更改。是否继续？",
     range_warn_ok: "我了解 —— 仍然更改",
@@ -1303,18 +1307,22 @@ $("advSaveBtn").addEventListener("click", async () => {
   $("advStatus").textContent = "";
   try {
     const applied = await tuya.setAdvParams({ accel, brake, limit });
-    const v = applied || { accel, brake, limit };
+    const v = applied || {};
     const dev = importedDevices[activeIndex] || {};
     updateActiveDevice({ adv: Object.assign({}, dev.adv || {}, v) });
-    updateAdvSliders(v);
-    $("advStatus").textContent = t.adv_saved;
-    setTimeout(() => { $("advStatus").textContent = ""; }, 2500);
-    toast(t.adv_saved);
+    // Only show values the controller actually acknowledged; anything it did
+    // not answer keeps the value that is really on the scooter.
+    loadAdvInputs(importedDevices[activeIndex] || {});
+    const partial = Object.keys(v).length < 3;
+    $("advStatus").textContent = partial ? t.adv_partial : t.adv_saved;
+    setTimeout(() => { $("advStatus").textContent = ""; }, partial ? 5000 : 2500);
+    toast(partial ? t.adv_partial : t.adv_saved);
   } catch (e) {
     const msg = e && e.message ? e.message : String(e);
-    $("advStatus").textContent = msg;
-    toast("response failed: " + msg);
-    setTimeout(() => { $("advStatus").textContent = ""; }, 4000);
+    log("controller write failed: " + msg);
+    $("advStatus").textContent = t.adv_not_confirmed;
+    toast(t.adv_not_confirmed);
+    setTimeout(() => { $("advStatus").textContent = ""; }, 5000);
   }
 });
 

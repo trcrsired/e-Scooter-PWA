@@ -267,6 +267,16 @@ A stale connection's keep-alive is stopped as soon as the GATT link drops;
 otherwise its queued writes collide with the next connection (the "GATT
 operation already in progress" loop).
 
+Not every display actually relays these frames: the SN_FBF22C9C display accepts
+`A5 00 FF` and answers a `0x03`/`0x17` request with nothing at all, while
+streaming its own monitor frames. It does, however, push a cached parameter
+block right after UF mode starts (`01 03 00 09 08 …` with registers 9–12 and
+`01 03 00 20 04 …` with the speed limit), so those values are real controller
+data and the app caches every relayed register by address and uses it to fill
+the sliders. Writes are only reported as applied when the controller echoes the
+new value in a `01 17 …` reply; a frame that is accepted by the display but never
+relayed is reported as "not acknowledged" rather than silently pretended.
+
 ## Protocol note
 
 `tuya_ble.js` implements the *classic* Tuya BLE handshake (security flags 4/5,
