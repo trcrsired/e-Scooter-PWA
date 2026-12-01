@@ -16,7 +16,9 @@
   --danger: #dc2626;
   --warn: #c2740a;
   --overlay: rgba(15, 23, 42, 0.42);
-  --appbar: rgba(244, 246, 249, 0.86);
+  /* Opaque: a blurred sticky/fixed bar keeps a compositor layer awake on some
+     Android builds, which shows up as idle CPU even when nothing is connected. */
+  --appbar: #f4f6f9;
   --log-bg: #f8fafc;
   --log-fg: #334155;
   --switch-knob: #ffffff;
@@ -40,7 +42,7 @@
     --danger: #ff6b6b;
     --warn: #f2c14e;
     --overlay: rgba(0, 0, 0, 0.55);
-    --appbar: rgba(11, 13, 16, 0.86);
+    --appbar: #0b0d10;
     --log-bg: #0f1318;
     --log-fg: #a8b3c2;
     --switch-knob: #ffffff;
@@ -83,7 +85,6 @@ body {
   gap: 8px;
   padding: calc(env(safe-area-inset-top) + 10px) 16px 10px;
   background: var(--appbar);
-  backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
 }
 .appbar h1 {
@@ -562,7 +563,6 @@ select { cursor: pointer; }
   gap: 6px;
   padding: 8px 12px calc(env(safe-area-inset-bottom) + 8px);
   background: var(--appbar);
-  backdrop-filter: blur(12px);
   border-top: 1px solid var(--border);
 }
 .tabbar[hidden] { display: none; }
