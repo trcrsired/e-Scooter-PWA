@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.78";
+const APP_VERSION = "0.7.79";
 
 // -------------------------
 // 1. Localization dictionary
@@ -83,7 +83,7 @@ const i18n = {
     gps_unsupported: "Geolocation isn't available in this browser/context.",
     announce_title: "Speed announcements",
     every_s: "every (s)",
-    times: "times (\u221e)",
+    times: "times (0 = unlimited)",
     tts_off: "Voice off",
     tts_on: (n, m) => `Voice on · ${n}s` + (m > 0 ? " × " + m : " · unlimited"),
     tts_unavailable: "Speech synthesis unavailable",
@@ -343,7 +343,7 @@ const i18n = {
     gps_unsupported: "此浏览器/环境不支持定位。",
     announce_title: "语音播报",
     every_s: "间隔（秒）",
-    times: "次数（∞）",
+    times: "次数（0 = 不限）",
     tts_off: "语音关闭",
     tts_on: (n, m) => `语音开启 · ${n} 秒` + (m > 0 ? " × " + m : " · 不限次数"),
     tts_unavailable: "此环境不支持语音合成",
