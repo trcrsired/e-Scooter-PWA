@@ -136,7 +136,6 @@
     this._keepTimer = null;
     this._keepBusy = false;
     this._lastTelemetryAt = 0;
-    this._gearReported = false;
 
     // Last values we know, needed because every control write is a complete
     // 10-byte state frame (the display has no per-field writable register).
@@ -513,9 +512,13 @@
     if (b.length < 25) return;
     this._lastTelemetryAt = Date.now();
 
-    // Byte 4 is not the live gear: it stays 0 whatever gear the display is in.
-    // AovoPRO also keeps the gear as a local value and never reads it back from
-    // telemetry, so dp 15 is driven by the control frame we send (see sendDp).
+    // Byte 4 is the selected gear (0 = Eco, 1 = D, 2 = S). The lock flag is
+    // status bit 11 and is inverted (1 = unlocked). Both are the same fields
+    // the vendor app and the open-source AovoControl app decode. Syncing them
+    // here matters because every control frame (gear, light, or a limit write)
+    // repeats the whole state: without this, a write could carry a stale gear
+    // or lock value and unexpectedly change it.
+    const gear = Math.min(3, Math.max(1, (b[4] & 0xff) + 1));
     const battery = b[5] & 0xff;
     const speed = Math.max(u16(b, 6), u16(b, 8)) / 1000; // km/h
     const voltage = u16(b, 10) / 10;                     // V
@@ -525,20 +528,16 @@
     const totalTenths = u24(b, 18);                      // 0.1 km
     const reg = u16(b, 21);                              // status flags
 
-    // The status word's bit 11 is not the live lock state: it is set on every
-    // frame (it reads like a "lock feature enabled" flag), so it cannot drive
-    // the toggle. Lock state is tracked from the control frames we send; see
-    // sendDp(). The remaining flags decode correctly.
     this.state.light = !!(reg & (1 << 2));
     this.state.atmosphere = !!(reg & (1 << 15));
     this.state.cruise = !!(reg & (1 << 9));
     this.state.boot = !!(reg & (1 << 5));
     this.state.metric = !!(reg & (1 << 6));
+    this.state.gear = gear;
+    this.state.lock = !(reg & (1 << 11));
 
-    if (!this._gearReported) {
-      this._gearReported = true;
-      this._emit(15, DT.ENUM, this.state.gear);
-    }
+    this._emit(15, DT.ENUM, gear);
+    this._emit(1, DT.BOOL, this.state.lock ? 1 : 0);
     this._emit(3, DT.VALUE, battery);
     this._emit(2, DT.VALUE, Math.round(speed));       // km/h, UI dp 2 scale
     this._emit(20, DT.VALUE, Math.round(voltage * 100)); // V * 100, UI dp 20 scale
@@ -578,64 +577,86 @@
     this._emit(103, DT.VALUE, this.state.limit3);
   };
 
-  // The display reports its own configuration as a 25-byte type-1 frame
-  // (ac 01 00 <cruise> <eco> <d> <s> 00…00 <crc>). Writing that same frame back
-  // is the display-native way to change a limit; the controller-register path
-  // (ESC 0x20) is not relayed by this firmware. Only the S limit is adjustable
-  // on this scooter — Eco and D are fixed — so the other three bytes are sent
-  // with the values the display itself reported.
-  ZydtechBLE.prototype._sendLimitsConfig = function () {
-    const s = this.state;
-    const p = new Uint8Array(25);
-    p[0] = this.head;
-    p[1] = 0x01;
-    p[2] = 0x00;
-    p[3] = s.limitCruise & 0xff;
-    p[4] = s.limit1 & 0xff;
-    p[5] = s.limit2 & 0xff;
-    p[6] = s.limit3 & 0xff;
-    const crc = crc16(p.subarray(0, 23));
-    p[23] = crc & 0xff;
-    p[24] = (crc >> 8) & 0xff;
-    this.log("→ aovo limits " + hex(p));
+  // The official app mirrors controller settings onto the display with a short,
+  // non-CRC command: 5A FA <function> 01 <value> A5 AF (function 1 = throttle,
+  // 2 = brake, 3 = speed limit). Without it the controller may take a value
+  // while the display keeps showing and enforcing its old one.
+  ZydtechBLE.prototype._sendDisplayFrame = function (fn, value) {
+    const p = Uint8Array.of(0x5a, 0xfa, fn & 0xff, 0x01, value & 0xff, 0xa5, 0xaf);
+    this.log("→ aovo display fn " + (fn & 0xff) + " = " + (value & 0xff));
     return this._writeData(p);
   };
 
-  // Change the S (top speed) limit and wait for the display to report it back.
+  // Change the scooter's speed limit the way the official 365Scooter/AOVO app
+  // does:
+  //   1. enter transparent mode (A5 00 FF),
+  //   2. write controller register 0x20 (km/h x 10),
+  //   3. mirror the value to the display with display command 3,
+  //   4. return the display to monitor mode.
+  // This display does not relay the motor controller's reply, so the display's
+  // own type-1 report is the only proof that the new limit stuck.
   ZydtechBLE.prototype.setSpeedLimit = async function (kmh) {
     const v = Math.round(Number(kmh));
-    if (!Number.isFinite(v) || v < 10 || v > 60) throw new Error("the S limit must be 10..60 km/h");
+    if (!Number.isFinite(v) || v < 2 || v > 80) throw new Error("the speed limit must be 2..80 km/h");
     if (!this.allowWrites) throw new Error("sending is disabled (arm-switch is off)");
-    if (this._busy) throw new Error("a response read/write is in progress; try again in a moment");
+    if (this._busy) throw new Error("a parameter operation is in progress; try again in a moment");
     if (!this._limitsKnown) throw new Error("waiting for the scooter's settings; try again in a moment");
+    if (this._telemetry && this._telemetry.speed > 1) throw new Error("stop the scooter before changing the speed limit");
     const prev = this.state.limit3;
+    if (v === prev) {
+      this.log("aovo speed limit already " + v + " km/h");
+      return true;
+    }
     this.state.limit3 = v;
+
     let timer = null;
     const ack = new Promise(resolve => {
       this._limitAck = { want: v, resolve };
       timer = setTimeout(() => {
         if (this._limitAck && this._limitAck.want === v) this._limitAck = null;
         resolve(false);
-      }, 2000);
+      }, 3000);
     });
+
+    this._busy = true;
     try {
-      await this._sendLimitsConfig();
+      this.log("→ aovo transparent mode on (speed limit)");
+      await this._writeData(ENTER_UF);
+      await pause(120);
+      // Best effort: the controller never answers on this display, so the
+      // write result is not used to decide success.
+      await this._modbusWriteRegisters(ADV_LIMIT_REG, [v * ADV_LIMIT_SCALE], 450).catch(() => false);
+      await pause(80);
+      // The display stores the limit in km/h and converts it for whatever unit
+      // it shows, so send the protocol value (the type-1 report is also km/h).
+      await this._sendDisplayFrame(3, v);
     } catch (e) {
       clearTimeout(timer);
       this._limitAck = null;
       this.state.limit3 = prev;
       throw e;
+    } finally {
+      // Leave transparent mode and restart the monitor stream, exactly like
+      // AovoControl's stopPolling(); otherwise no type-1 report arrives.
+      try {
+        for (let i = 0; i < 5; i++) { await this._writeData(STOP_UF); await pause(50); }
+        for (let i = 0; i < 3; i++) { await this._writeData(KEEP); await pause(50); }
+      } catch (_) {}
+      this._busy = false;
+      this._lastTelemetryAt = Date.now();
+      this.requestStatus();
     }
+
     const ok = await ack;
     clearTimeout(timer);
     this._limitAck = null;
     if (ok) {
-      this.log("aovo S limit set: " + v + " km/h");
+      this.log("aovo speed limit set: " + v + " km/h");
       this._emit(103, DT.VALUE, v);
       return true;
     }
     this.state.limit3 = prev;
-    this.log("aovo S limit: the display did not report the new value");
+    this.log("aovo speed limit: the display did not report the new value");
     return false;
   };
 
@@ -679,18 +700,10 @@
       default:
         throw new Error("datapoint " + id + " is not supported by the AOVO/Zydtech protocol");
     }
-    this._sendMonitor();
-    // The display reports neither a trustworthy live lock state nor the gear,
-    // so reflect the values we just commanded (the control frame is a full
-    // state write). Defer them so the UI can register its "expect this value"
-    // callback first.
-    if (Number(id) === 1) {
-      const locked = this.state.lock;
-      setTimeout(() => this._emit(1, DT.BOOL, locked ? 1 : 0), 50);
-    } else if (Number(id) === 15) {
-      const gear = this.state.gear;
-      setTimeout(() => this._emit(15, DT.ENUM, gear), 50);
-    }
+    this._sendMonitor().catch(() => {});
+    // Lock and gear are reported by the telemetry frame (status bit 11 and
+    // byte 4); do not echo the commanded value here, or the UI would report its
+    // own write as if the scooter had confirmed it.
     return true;
   };
 
@@ -719,7 +732,7 @@
     p[8] = crc & 0xff;
     p[9] = (crc >> 8) & 0xff;
     this.log("→ aovo " + hex(p));
-    this._writeData(p).catch(() => {});
+    return this._writeData(p);
   };
 
   /* ---- advanced parameters (controller registers, UF mode) ---- */

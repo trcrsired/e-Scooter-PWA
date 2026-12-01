@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.62";
+const APP_VERSION = "0.7.63";
 
 // -------------------------
 // 1. Localization dictionary
@@ -203,11 +203,14 @@ const i18n = {
     range_min: "min",
     range_max: "max",
     adv_title: "S limit & controller response (keyless)",
-    adv_note: "This scooter lets you change only its S (top speed) limit; the Eco and D limits are fixed. The S limit is confined to this model's S range and sent through the display: it counts as saved only when the display reports the new value back, and the scooter will not exceed its own maximum whatever the display shows. Acceleration and brake response (1 = soft, 10 = sharp) are motor-controller settings: they are read when Settings opens and only applied when the controller acknowledges them. Stop the scooter first.",
+    adv_note: "The S (top speed) limit is written with the display's own speed-limit command plus controller register 0x20, the same path the official app uses. It counts as saved only when the display reports the new value back. The Eco and D sliders also send their limits, but this firmware may ignore them, so they snap back to whatever the display reports. Acceleration and brake response (1 = soft, 10 = sharp) are motor-controller settings: they are read when Settings opens and only applied when the controller acknowledges them. Stop the scooter first.",
     adv_accel: "Acceleration response",
     adv_brake: "Brake response",
     adv_limit: r => `S limit (${r.min}\u2013${r.max} km/h)`,
     adv_save: "Save settings",
+    adv_limit_saved: "S limit saved",
+    adv_limit_failed: "S limit not applied by the scooter",
+    adv_ctrl_not_confirmed: "controller response not acknowledged",
     adv_saved: "Response saved",
     adv_partial: "Saved; some values were not acknowledged",
     adv_not_confirmed: "The motor controller did not acknowledge the change",
@@ -440,11 +443,14 @@ const i18n = {
     range_min: "最小",
     range_max: "最大",
     adv_title: "S 档限速与控制器响应（无密钥）",
-    adv_note: "此车只能更改 S（最高）档限速，Eco 与 D 档限速固定。S 档限速限定在该车型的 S 档范围内，并通过显示屏下发：只有显示屏回报告新值后才算保存；无论显示屏显示多少，车辆都不会超过自身的最高速度。加速与刹车响应（1 柔和，10 灵敏）属于电机控制器参数：打开设置时读取，只有控制器确认后才会应用。请先停车。",
+    adv_note: "S（最高）档限速通过显示屏自身的限速命令并同时写入控制器寄存器 0x20，与官方 App 的做法一致；只有显示屏回报告新值后才算保存。Eco 与 D 档滑块也会下发各自限速，但此固件可能忽略，滑块会回弹为显示屏实际报告的值。加速与刹车响应（1 柔和，10 灵敏）属于电机控制器参数：打开设置时读取，只有控制器确认后才会应用。请先停车。",
     adv_accel: "加速响应",
     adv_brake: "刹车响应",
     adv_limit: r => `S 档限速（${r.min}–${r.max} km/h）`,
     adv_save: "保存设置",
+    adv_limit_saved: "S 档限速已保存",
+    adv_limit_failed: "S 档限速未生效",
+    adv_ctrl_not_confirmed: "控制器响应未确认",
     adv_saved: "响应已保存",
     adv_partial: "部分已保存，控制器未确认其余项",
     adv_not_confirmed: "电机控制器未确认此次修改",
@@ -1368,9 +1374,10 @@ $("advSaveBtn").addEventListener("click", async () => {
   $("advStatus").textContent = "";
   const v = {};
   let limitOk = false;
-  // The S limit goes through the display's own configuration frame: it is the
-  // only limit this scooter lets you change, and the controller-register path
-  // is not relayed by its firmware.
+  // The S limit goes through the same path as the official app: controller
+  // register 0x20 plus the display's own speed-limit command. The display's
+  // report is the only proof, so setSpeedLimit() only returns true when it
+  // echoes the new value back.
   try {
     limitOk = await tuya.setSpeedLimit(limit);
     if (limitOk) v.limit = limit;
@@ -1388,9 +1395,13 @@ $("advSaveBtn").addEventListener("click", async () => {
   const dev = importedDevices[activeIndex] || {};
   updateActiveDevice({ adv: Object.assign({}, dev.adv || {}, v) });
   loadAdvInputs(importedDevices[activeIndex] || {});
-  const allOk = limitOk && v.accel !== undefined && v.brake !== undefined;
-  const none = !limitOk && v.accel === undefined && v.brake === undefined;
-  const msg = allOk ? t.adv_saved : none ? t.adv_not_confirmed : t.adv_partial;
+  // Report each part separately: the S limit and the controller response are
+  // independent, and claiming "saved" for the whole group hid which one failed.
+  const bits = [limitOk ? t.adv_limit_saved : t.adv_limit_failed];
+  if (v.accel !== undefined) bits.push("accel " + v.accel + "/10");
+  if (v.brake !== undefined) bits.push("brake " + v.brake + "/10");
+  if (v.accel === undefined && v.brake === undefined) bits.push(t.adv_ctrl_not_confirmed);
+  const msg = bits.join(" \u00b7 ");
   $("advStatus").textContent = msg;
   toast(msg);
   setTimeout(() => { $("advStatus").textContent = ""; }, 5000);
@@ -2509,7 +2520,16 @@ function onModeClick(b) {
   if (!tuya) { toast(t.status_disconnected); return; }
   if (!armed) { toast(t.arm_needed); return; }
   requestSend(GEAR_DP, gearType || DT.ENUM, b.value, MODE_ICONS[b.key] + " " + MODE_LABELS[b.key](), null,
-    () => { gearExpect = { value: b.value, at: Date.now() }; });
+    () => {
+      gearExpect = { value: b.value, at: Date.now() };
+      setTimeout(() => {
+        if (gearExpect && gearExpect.value === b.value) {
+          gearExpect = null;
+          log("gear read-back: no report after 3 s");
+          toast(t.gear_rejected(MODE_ICONS[b.key] + " " + MODE_LABELS[b.key]()));
+        }
+      }, 3000);
+    });
 }
 function updateGear(id, v, type) {
   if (id !== GEAR_DP) return;
@@ -2558,7 +2578,18 @@ function onLockClick() {
   const want = currentLock ? 0 : 1; // toggle
   const label = want ? "🔒 " + t.lock_locked : "🔓 " + t.lock_unlocked;
   requestSend(LOCK_DP, lockType || DT.BOOL, want, label, null,
-    () => { lockExpect = { value: want, at: Date.now() }; });
+    () => {
+      lockExpect = { value: want, at: Date.now() };
+      // The keyless display only reports on change, so a command it ignored
+      // produces no frame at all. Say so instead of leaving the button silent.
+      setTimeout(() => {
+        if (lockExpect && lockExpect.value === want) {
+          lockExpect = null;
+          log("lock read-back: no report after 3 s");
+          toast(t.lock_rejected(currentLock ? t.lock_locked : t.lock_unlocked));
+        }
+      }, 3000);
+    });
 }
 
 function updateLock(id, v, type) {
@@ -2567,17 +2598,22 @@ function updateLock(id, v, type) {
   if (v == null) return;
   currentLock = (typeof v === "boolean") ? v : !!Number(v);
   renderLock();
-  if (lockExpect && Date.now() - lockExpect.at < 8000) {
+  // The keyless display streams its real lock flag in the telemetry frame, so
+  // the first report after a write can still be a frame that was already in
+  // flight with the old value. Only a matching value is a confirmation; the
+  // command is only called rejected once the scooter has had time to apply it.
+  if (lockExpect) {
     const want = lockExpect.value;
-    lockExpect = null;
     const got = currentLock ? 1 : 0;
-    const ok = got === want;
-    log(ok
-      ? "lock read-back: dp 1 = " + got + " — scooter applied it"
-      : "lock read-back: dp 1 = " + got + " (asked for " + want + ") — scooter did NOT apply it");
-    toast(ok
-      ? t.lock_applied(got ? t.lock_locked : t.lock_unlocked)
-      : t.lock_rejected(got ? t.lock_locked : t.lock_unlocked));
+    if (got === want) {
+      lockExpect = null;
+      log("lock read-back: dp 1 = " + got + " — scooter applied it");
+      toast(t.lock_applied(got ? t.lock_locked : t.lock_unlocked));
+    } else if (Date.now() - lockExpect.at > 2500) {
+      lockExpect = null;
+      log("lock read-back: dp 1 = " + got + " (asked for " + want + ") — scooter did NOT apply it");
+      toast(t.lock_rejected(got ? t.lock_locked : t.lock_unlocked));
+    }
   }
 }
 $("lockBtn").addEventListener("click", onLockClick);

@@ -52,16 +52,17 @@ scooter's datapoints.
   reports, so they show what the scooter actually has, not the model defaults.
   The range is shown in each mode's label. Writing an exact or out-of-range
   value is left to the raw Debug datapoint sender. On the keyless scooter the
-  manufacturer only allows the **S (top speed)** limit to be changed — the Eco
-  and D limits are fixed — so that scooter gets a single **S limit** slider
-  instead of the per-mode ones.
+  manufacturer only documents the **S (top speed)** limit as changeable, so
+  our Settings expose a single **S limit** slider for that scooter. The
+  protocol also carries Eco and D limits and the open-source AovoControl app
+  sends all three, but this firmware is not known to honour Eco/D, so we do not
+  promise them.
 - **S limit & controller response (keyless)** — the S limit slider is confined
-  to the model's S range (20–31 km/h on the AOVO Pro S9 / keyless profile):
-  the scooter will not go faster than its own maximum even if a larger value is
-  accepted, so offering 10–60 only promised a speed it cannot reach. The value
-  is sent to the display as the display's own type-1 configuration frame
-  (`ac 01 00 <cruise> <eco> <d> <s> …`) and only counts as saved when the
-  display reports the new value back. Acceleration and brake response 1–10
+  to the model's S range (20–31 km/h on the AOVO Pro S9 / keyless profile).
+  The value is written the way the official app does it: controller register
+  `0x20` (km/h × 10) plus the display's own speed-limit command
+  (`5A FA 03 01 <value> A5 AF`). It only counts as saved when the display
+  reports the new value back. Acceleration and brake response 1–10
   (motor-controller registers `0x09` / `0x0A`, 1 = soft, 10 = sharp) are read
   when Settings opens and cached per profile so the sliders are not blank
   offline; they are written in UF mode and only count as applied when the

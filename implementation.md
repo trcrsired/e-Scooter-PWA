@@ -229,19 +229,18 @@ because the display has no per-field writable register. There is no key,
 pairing or app-layer encryption; the AT `AT+PWD[123456]` handshake is only a
 placebo and is not required.
 
-The gear is **not** in the telemetry either: byte 4 stays `0` whatever gear the
-display is in, and AovoPRO likewise keeps the gear as a local value and never
-reads it back. The app therefore tracks the gear it commanded and emits `dp 15`
-from that, both after a gear write and once on the first telemetry frame. A
-gear changed with the display's own button will not be noticed until the next
-gear write from the app.
+The gear **is** in the telemetry: byte 4 is the selected gear (0 = Eco,
+1 = D, 2 = S), and the status word's bit 11 is the lock flag, inverted
+(`1 = unlocked`). Both are the fields the vendor app and the open-source
+AovoControl app decode. The adapter syncs them on every telemetry frame and
+emits `dp 15` / `dp 1`, so the UI shows the scooter's real state.
 
 The control byte's bit 7 is the lock state, and it is **inverted**:
 `0 = locked`, `1 = unlocked`. The other bits are gear (0–1, 0-based),
 headlight (2), atmosphere light (3), cruise (4), start mode (5), units (6).
-The display's telemetry does not expose a trustworthy live lock state —
-status bit 11 is set on every frame — so the app tracks the lock state from
-the control frames it sends and reflects the commanded value.
+Every control frame repeats the whole state, so the app always builds it from
+the last telemetry frame: sending a limit with a stale gear or lock value would
+otherwise switch gear or lock the scooter.
 
 Acceleration, brake response and the speed limit live on the motor controller,
 not in the display state frame. AovoPRO enters UF mode (`A5 00 FF …`), then
@@ -258,16 +257,30 @@ register 9 / byte 18 (acceleration) and register 10 / byte 20 (brake). The app
 reads this when Settings is opened, so the UF exchange never competes with
 riding controls. Writes are refused while the reported speed is above 1 km/h.
 
-The display's own type-1 limit bytes (Eco/D/S) are the only limit channel for
-this firmware. The manufacturer only allows the **S** limit to be changed; Eco
-and D are fixed. The app therefore sends a type-1 configuration frame
-(`ac 01 00 <cruise> <eco> <d> <s> 00…00 <crc>`), using the display's own reported
-values for cruise/Eco/D, and treats the change as saved only when a following
-type-1 report carries the new S value. The slider is confined to the model's S
-range (20–31 km/h): sending a larger value is accepted by the display but does
-not make the scooter faster, since its own maximum still caps the speed. The
-Settings per-gear sliders stay hidden for the keyless scooter. Raw Debug writes
-to dp 101/102/103 still send the control frame for testing.
+The display's type-1 frame (`ac 01 00 <cruise> <eco> <d> <s> … <crc>`) is a
+**report**, not a write. Echoing it back does not change the limit, and on this
+display its third byte is read as the control flags: `limitCruise` is 6, so
+bit 7 is clear, which means **locked**. An earlier version wrote that frame and
+locked the scooter every time the S limit was saved.
+
+The S limit is written the way the official 365Scooter/AOVO app does it:
+enter transparent mode (`A5 00 FF …`), write controller register `0x20`
+(km/h × 10) with a `01 17` frame, mirror the value to the display with the
+short display command `5A FA 03 01 <value> A5 AF` (function 3 = speed limit;
+functions 1/2 are throttle/brake response), then leave transparent mode
+(`A5 FF 00` ×5, `A5 02 FD` ×3) so the monitor stream resumes. The display never
+acknowledges the register write, so the change only counts as saved when the
+following type-1 report carries the new S value. The slider is confined to the
+model's S range (20–31 km/h on this profile). Raw Debug writes to dp 101/102/103
+still send the control frame for testing.
+
+The per-mode Eco/D/S limit bytes are part of the same 10-byte control frame, and
+the open-source AovoControl app exposes sliders for all three (its generic range
+is 1–60 km/h). It writes all three values and does not verify the echo, so the
+protocol allows sending Eco/D but this firmware is not known to honour them.
+Our Settings hide the per-mode sliders on the keyless profile and expose only
+the S limit; the Debug sender and the control frame remain available if the
+behaviour is ever verified.
 
 A stale connection's keep-alive is stopped as soon as the GATT link drops;
 otherwise its queued writes collide with the next connection (the "GATT
