@@ -493,6 +493,12 @@ select { cursor: pointer; }
 }
 .sheet-hint.small { font-size: 0.8rem; margin-bottom: 8px; }
 .sheet-hint a { color: var(--accent); }
+
+/* About block: source repository and license. */
+.about { display: grid; gap: 8px; margin-bottom: 24px; font-size: 0.85rem; }
+.about-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.about-label { color: var(--muted); min-width: 96px; }
+.about a { color: var(--accent); word-break: break-all; }
 .help { margin: 0 0 16px; font-size: 0.82rem; color: var(--muted); }
 .help summary { cursor: pointer; color: var(--accent); }
 .help ol { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 6px; }

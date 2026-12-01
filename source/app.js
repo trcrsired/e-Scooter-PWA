@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.73";
+const APP_VERSION = "0.7.74";
 
 // -------------------------
 // 1. Localization dictionary
@@ -156,6 +156,11 @@ const i18n = {
     bt_name_prompt_skip: "Not now",
     bt_name_saved: name => `Saved Bluetooth name \u201c${name}\u201d`,
     credential_title: "Credential",
+    about_title: "About",
+    about_repo_label: "Source code",
+    about_license_label: "License",
+    about_license_name: "GNU GPL v3.0",
+    about_version_label: "Version",
     lang_title: "Language",
     lang_label: "Interface language",
     voice_label: "Speech voice",
@@ -411,6 +416,11 @@ const i18n = {
     bt_name_prompt_skip: "暂不",
     bt_name_saved: name => `已保存蓝牙名称“${name}”`,
     credential_title: "凭据",
+    about_title: "关于",
+    about_repo_label: "源代码",
+    about_license_label: "许可证",
+    about_license_name: "GNU GPL v3.0",
+    about_version_label: "版本",
     lang_title: "语言",
     lang_label: "界面语言",
     voice_label: "语音",
@@ -1020,6 +1030,12 @@ function applyStatic() {
   $("confirmCancelBtn").textContent = t.confirm_cancel;
   $("confirmSendBtn").textContent = t.confirm_send;
   $("version").textContent = "v" + APP_VERSION;
+  $("aboutTitle").textContent = t.about_title;
+  $("aboutRepoLabel").textContent = t.about_repo_label;
+  $("aboutLicenseLabel").textContent = t.about_license_label;
+  $("aboutLicenseLink").textContent = t.about_license_name;
+  $("aboutVersionLabel").textContent = t.about_version_label;
+  $("aboutVersion").textContent = APP_VERSION;
   $("tabRide").textContent = t.tab_ride;
   $("tabDebug").textContent = t.tab_debug;
   $("rideScooterTitle").textContent = t.ride_scooter;

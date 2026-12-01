@@ -161,4 +161,5 @@ when in doubt. See the notice in the Debug view.
 
 ## License
 
-GPLv3 — see [`LICENSE`](LICENSE).
+GPLv3 — see [`LICENSE`](LICENSE). The app also shows its source repository
+(GitHub) and this license at the bottom of the Settings sheet.

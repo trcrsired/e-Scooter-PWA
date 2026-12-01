@@ -180,6 +180,9 @@ to hide it again; the choice is remembered in `localStorage`):
   downloads a JSON backup of every scooter profile (credentials, name filter,
   speed limits) plus the app settings (language, unit, speed warning, voice,
   announcement timings, arm state); importing that file restores both.
+- **About** — the bottom of the Settings sheet shows the source repository
+  (<https://github.com/trcrsired/e-Scooter-PWA>), the license (GNU GPL v3.0,
+  linking to <https://www.gnu.org/licenses/gpl-3.0.html>) and the app version.
 
 ## Offline last-seen state
 
