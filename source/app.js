@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.52";
+const APP_VERSION = "0.7.53";
 
 // -------------------------
 // 1. Localization dictionary
@@ -1719,13 +1719,13 @@ function askPrompt(title, body, okLabel, cancelLabel) {
 // arm-switch to be on (tuya.allowWrites). `confirm` adds one confirmation first,
 // used only by the raw Debug controls; the normal Ride / Settings controls send
 // directly. Declining reverts the control.
-function requestSend(dpId, dt, rawValue, displayText, revert, onSent, confirm) {
+function requestSend(dpId, dt, rawValue, displayText, revert, onSent, confirm, opts) {
   if (!tuya) { toast(t.status_disconnected); return; }
   if (!armed) { toast(t.arm_needed); return; }
   const doSend = () => {
     log("→ dp " + dpId + " (" + (DT_NAMES[dt] || dt) + ") = " + (rawValue instanceof Uint8Array ? hex(rawValue) : rawValue));
     try {
-      tuya.sendDp(dpId, dt, rawValue);
+      tuya.sendDp(dpId, dt, rawValue, opts);
       if (onSent) onSent();
       toast(t.sent);
       // Ask the scooter to re-report shortly after, so the log/UI shows the
@@ -1781,7 +1781,7 @@ function makeControl(dpDef) {
     input.addEventListener("change", () => {
       const want = input.checked ? 1 : 0;
       requestSend(dpId, DT.BOOL, want, input.checked ? t.on : t.off,
-        () => { input.checked = !input.checked; }, null, true);
+        () => { input.checked = !input.checked; }, null, true, { raw: true });
     });
     apply = v => { input.checked = !!v; };
     tile.appendChild(wrap);
@@ -1798,7 +1798,7 @@ function makeControl(dpDef) {
     });
     sel.addEventListener("change", () => {
       const v = Number(sel.value);
-      requestSend(dpId, DT.ENUM, v, formatDpValue(dpDef, v), null, null, true);
+      requestSend(dpId, DT.ENUM, v, formatDpValue(dpDef, v), null, null, true, { raw: true });
     });
     apply = v => { sel.value = String(v); };
     tile.appendChild(sel);
@@ -1817,7 +1817,7 @@ function makeControl(dpDef) {
     btn.textContent = t.send;
     btn.onclick = () => {
       const raw = displayToRaw(Number(num.value), scale);
-      requestSend(dpId, dt, raw, formatDpValue(dpDef, raw), null, null, true);
+      requestSend(dpId, dt, raw, formatDpValue(dpDef, raw), null, null, true, { raw: true });
     };
     apply = v => { if (document.activeElement !== num) num.value = String(rawToDisplay(v, scale)); };
     const row = document.createElement("div");
@@ -1836,7 +1836,7 @@ function makeControl(dpDef) {
     btn.textContent = t.send;
     btn.onclick = () => {
       const bytes = new TextEncoder().encode(inp.value);
-      requestSend(dpId, dt, bytes, inp.value, null, null, true);
+      requestSend(dpId, dt, bytes, inp.value, null, null, true, { raw: true });
     };
     apply = v => { if (document.activeElement !== inp) inp.value = v instanceof Uint8Array ? hex(v) : String(v); };
     const row = document.createElement("div");
@@ -1945,7 +1945,7 @@ function buildManual() {
     if (dt === DT.BOOL) raw = /^(1|true|on|yes)$/i.test(valIn.value.trim()) ? 1 : 0;
     else if (dt === DT.VALUE || dt === DT.ENUM || dt === DT.BITMAP) raw = parseInt(valIn.value, 10) || 0;
     else raw = new TextEncoder().encode(valIn.value);
-    requestSend(id, dt, raw, valIn.value, null, null, true);
+    requestSend(id, dt, raw, valIn.value, null, null, true, { raw: true });
   };
 
   const queryBtn = document.createElement("button");

@@ -63,8 +63,11 @@ scooter's datapoints.
   offline (dp 104, 5–90 minutes, default 60).
 - **Debug view** — the raw datapoint controls, a manual datapoint sender, a
   button to dump every known datapoint to a timestamped JSON file, and a
-  diagnostics log. It is **hidden by default**: tap the version number in the
-  header five times to reveal it, and another five times to hide it again.
+  diagnostics log. Values sent from here are passed through unchanged: no
+  range check, no clamping, no read-back gate, so you can test whether the
+  scooter accepts a value that the normal controls refuse. It is **hidden by
+  default**: tap the version number in the header five times to reveal it, and
+  another five times to hide it again.
 - **Multiple scooters** — keep a list of profiles and switch between them in the
   UI; each profile can filter the Bluetooth chooser by device-name prefix.
 - **Offline last-seen state** — the last values each scooter reported are kept in

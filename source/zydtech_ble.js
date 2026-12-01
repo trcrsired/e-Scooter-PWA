@@ -557,17 +557,23 @@
   };
 
   /* ---- app-facing control surface ---- */
-  ZydtechBLE.prototype.sendDp = function (id, type, value) {
+  ZydtechBLE.prototype.sendDp = function (id, type, value, opts) {
+    // The Debug/manual sender passes { raw: true }: it must send exactly the
+    // value the user typed, without range checks or clamping, so a value can be
+    // tested for acceptance on the real scooter. Normal UI controls never set
+    // this, so they stay constrained to each mode's documented range.
+    const raw = !!(opts && opts.raw);
     if (!this.allowWrites) throw new Error("sending is disabled (arm-switch is off)");
     if (this._busy) throw new Error("a response read/write is in progress; try again in a moment");
-    if (!this._limitsKnown) throw new Error("waiting for the scooter's settings; try again in a moment");
+    if (!raw && !this._limitsKnown) throw new Error("waiting for the scooter's settings; try again in a moment");
     const n = Number(value);
     switch (Number(id)) {
       case 1: this.state.lock = !!(value === true || n); break;
       case 8: this.state.light = !!(value === true || n); break;
       case 13: this.state.cruise = !!(value === true || n); break;
       case 15:
-        if (!Number.isFinite(n) || n < 1 || n > 3) {
+        if (!Number.isFinite(n)) throw new Error("gear must be a number");
+        if (!raw && (n < 1 || n > 3)) {
           throw new Error("this scooter has three gears (Eco/D/S); Walk is not supported");
         }
         // AovoPRO stores the gear as a 0-based UI index but writes it as
@@ -577,9 +583,9 @@
         break;
       case 16: this.state.boot = !!n; break;
       case 11: this.state.metric = !!n; break;
-      case 101: this.state.limit1 = Math.max(0, Math.min(255, n)); break;
-      case 102: this.state.limit2 = Math.max(0, Math.min(255, n)); break;
-      case 103: this.state.limit3 = Math.max(0, Math.min(255, n)); break;
+      case 101: this.state.limit1 = raw ? (Math.trunc(n) & 0xff) : Math.max(0, Math.min(255, n)); break;
+      case 102: this.state.limit2 = raw ? (Math.trunc(n) & 0xff) : Math.max(0, Math.min(255, n)); break;
+      case 103: this.state.limit3 = raw ? (Math.trunc(n) & 0xff) : Math.max(0, Math.min(255, n)); break;
       default:
         throw new Error("datapoint " + id + " is not supported by the AOVO/Zydtech protocol");
     }
@@ -608,7 +614,7 @@
     // uses 1-based values.
     // Bit 7 is the lock state, and it is INVERTED: 0 = locked, 1 = unlocked
     // (ZydDash's display protocol notes). Sending 0 also clears the bit.
-    p[3] = ((Math.max(1, Math.min(3, s.gear)) - 1) & 0x03) |
+    p[3] = (((s.gear | 0) - 1) & 0x03) |
       (s.light ? 0x04 : 0) |
       (s.atmosphere ? 0x08 : 0) |
       (s.cruise ? 0x10 : 0) |
