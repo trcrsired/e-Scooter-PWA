@@ -600,6 +600,7 @@
     if (!Number.isFinite(v) || v < 2 || v > 80) throw new Error("the speed limit must be 2..80 km/h");
     if (!this.allowWrites) throw new Error("sending is disabled (arm-switch is off)");
     if (this._busy) throw new Error("a parameter operation is in progress; try again in a moment");
+    if (this._limitAck) throw new Error("a limit write is already in progress; try again in a moment");
     if (!this._limitsKnown) throw new Error("waiting for the scooter's settings; try again in a moment");
     if (this._telemetry && this._telemetry.speed > 1) throw new Error("stop the scooter before changing the speed limit");
     const prev = this.state.limit3;
