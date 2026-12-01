@@ -312,9 +312,12 @@ consistent with that, while truncating showed one level lower than the official
 app for the same raw value. Acceleration and brake writes are followed by the
 display mirror command (`5A FA 01/02 01 <value> A5 AF`), because AovoControl
 does the same and the register write alone left the old response active on this
-scooter. This firmware still does not relay the `0x17` write reply, so the app
-tries one read-back of registers 9–12 and otherwise reports the change as
-"sent, not confirmed" rather than pretending it was verified.
+scooter. This firmware still does not relay the `0x17` write reply, so after the
+write the app leaves and re-enters UF mode: the display pushes the parameter
+block it just read from the controller, and that block is the read-back. A
+matching value is confirmed; otherwise the write is still reported as sent. The
+sliders apply immediately — there is no combined "Save settings" button — and
+the long protocol note is only shown in Debug mode.
 
 ## Protocol note
 

@@ -75,9 +75,11 @@ scooter's datapoints.
   written in UF mode and mirrored to the display with the official
   `5A FA <fn> 01 <value> A5 AF` command (function 1 = acceleration, 2 = brake),
   because the register write alone did not make the scooter use the new value.
-  This firmware does not relay the controller's `0x17` write reply, so the app
-  reports the value as **sent** and only marks it confirmed when a read-back
-  matches. This is refused while the scooter is moving.
+  There is no combined "Save settings" button: changing a slider applies that
+  value immediately. This firmware does not relay the controller's `0x17` write
+  reply, so the app re-reads the controller's parameter block and only reports
+  the value as applied when that read-back matches; otherwise it was still sent.
+  This is refused while the scooter is moving.
 - **Start mode** — choose how the scooter pulls away (dp 16) right on the Ride
   dashboard: start directly on the throttle, or run/push to start.
 - **Panel units** — switch the speed unit shown on the scooter's *own* display

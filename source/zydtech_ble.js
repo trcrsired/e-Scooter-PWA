@@ -125,11 +125,11 @@
     // mode starts, before the app asks for anything; those values are real and
     // are the only ones some firmware ever delivers.
     this.escRegs = {};
+    this._escRegsAt = 0;
     this._busy = false;
     this._pendingRead = null;
     this._pendingWrite = null;
     this._limitAck = null;
-    this._displayEcho = null;
     this._rx = new Uint8Array(0);
     this._rxText = "";
     this._last = new Map();
@@ -472,18 +472,6 @@
             off++;
             continue;
           }
-          // The display answers a command with a status frame:
-          //   5A FA FF <fn> .. <value> A5 AF
-          // (an earlier 3-byte field may sit between <fn> and <value>). It is
-          // proof that the display took the command, so remember the last one.
-          const frame = buf.slice(off, end + 1);
-          if (frame.length >= 6 && frame[2] === 0xff) {
-            this._displayEcho = {
-              fn: frame[3] & 0xff,
-              value: frame[frame.length - 3] & 0xff,
-              at: Date.now(),
-            };
-          }
           off = end + 1;
           continue;
         }
@@ -642,25 +630,6 @@
     const p = Uint8Array.of(0x5a, 0xfa, fn & 0xff, 0x01, value & 0xff, 0xa5, 0xaf);
     this.log("→ aovo display fn " + (fn & 0xff) + " = " + (value & 0xff));
     return this._writeData(p);
-  };
-
-  // Wait for the display to echo a just-sent command. The echo is the display's
-  // acknowledgement that it took the command (and therefore applies the value);
-  // it is separate from the controller's own 0x17 reply, which this firmware
-  // never relays.
-  ZydtechBLE.prototype._waitDisplayEcho = function (fn, value, timeoutMs) {
-    const started = Date.now();
-    return new Promise(resolve => {
-      const tick = () => {
-        const e = this._displayEcho;
-        if (e && e.at >= started && e.fn === (fn & 0xff) && e.value === (value & 0xff)) {
-          return resolve(e);
-        }
-        if (Date.now() - started >= timeoutMs) return resolve(null);
-        setTimeout(tick, 40);
-      };
-      tick();
-    });
   };
 
   // Change the scooter's speed limit the way the official 365Scooter/AOVO app
@@ -844,6 +813,30 @@
       const addr = start + i;
       if (addr >= 0 && addr < 0x100) this.escRegs[addr] = regs[i];
     }
+    this._escRegsAt = Date.now();
+  };
+
+  // The display pushes its whole parameter block as soon as UF mode starts, and
+  // that block is read from the controller, so it reflects the applied values.
+  // This firmware never relays our 0x03 read request or the 0x17 write reply, so
+  // leaving and re-entering UF mode is the only reliable read-back.
+  ZydtechBLE.prototype._readResponseRegsFresh = async function () {
+    const started = Date.now();
+    return this._withUF(async () => new Promise(resolve => {
+      const tick = () => {
+        if (this._escRegsAt >= started &&
+            Number.isFinite(this.escRegs[ADV_ACCEL_REG]) &&
+            Number.isFinite(this.escRegs[ADV_BRAKE_REG])) {
+          return resolve({
+            accelRaw: this.escRegs[ADV_ACCEL_REG],
+            brakeRaw: this.escRegs[ADV_BRAKE_REG],
+          });
+        }
+        if (Date.now() - started >= 900) return resolve(null);
+        setTimeout(tick, 40);
+      };
+      tick();
+    }));
   };
 
   ZydtechBLE.prototype._modbusWriteRegisters = async function (addr, values, timeoutMs) {
@@ -1037,7 +1030,7 @@
         "/10, brake " + brake + "/10)");
       return { unchanged: true };
     }
-    return this._withUF(async () => {
+    const result = await this._withUF(async () => {
       // AovoControl writes each parameter in its own 0x17 frame (one register
       // per frame), then mirrors it to the display with a display command. The
       // speed limit is register 0x20, scaled by 10 (km/h * 10, UI range 10..60).
@@ -1045,48 +1038,44 @@
       for (const item of todo) {
         if (await this._modbusWriteRegisters(item.reg, [item.raw])) confirmed.add(item.key);
         await pause(150);
-        const fn = ADV_DISPLAY_FN[item.key];
-        await this._sendDisplayFrame(fn, item.value);
-        // The display answers with 5A FA FF <fn> .. <value> A5 AF once it has
-        // taken the command. That is the same acknowledgement the S limit relies
-        // on, and on this firmware it is the only response the response
-        // registers get (the controller's 0x17 reply is never relayed).
-        const echo = await this._waitDisplayEcho(fn, item.value, 500);
-        if (echo) {
-          confirmed.add(item.key);
-          this.log("aovo display acknowledged fn " + fn + " = " + item.value);
-        } else {
-          this.log("aovo display: no echo for fn " + fn + " = " + item.value);
-        }
+        await this._sendDisplayFrame(ADV_DISPLAY_FN[item.key], item.value);
         await pause(80);
       }
-      // This display usually does not relay the 0x17 write reply. Try one fresh
-      // read of registers 9..12 as a second check, in case the display answers
-      // it with the new values.
+      return { confirmed };
+    });
+    const confirmed = result.confirmed;
+    // This display does not relay the controller's 0x17 write reply. Re-enter
+    // UF mode once: the display then pushes the parameter block it just read
+    // from the controller, which is a real read-back for either response value.
+    // A missing read-back does not turn the write into an error: it was sent.
+    const pending = todo.filter(i => i.key !== "limit" && !confirmed.has(i.key));
+    if (pending.length) {
       try {
-        const regs = await this._modbusReadRegisters(ADV_ACCEL_REG, 4, 700);
-        if (regs && regs.length >= 2) {
-          const now = { accel: responseFromRaw(regs[0]), brake: responseFromRaw(regs[1]) };
-          for (const item of todo) {
-            if (item.key !== "limit" && now[item.key] === item.value) confirmed.add(item.key);
+        const fresh = await this._readResponseRegsFresh();
+        if (fresh) {
+          const now = { accel: responseFromRaw(fresh.accelRaw), brake: responseFromRaw(fresh.brakeRaw) };
+          for (const item of pending) {
+            if (now[item.key] === item.value) {
+              confirmed.add(item.key);
+              this.log("aovo controller confirmed: " + item.key + " " + item.value + "/10");
+            }
           }
         }
       } catch (_) {}
-      const out = {};
-      const unconfirmed = [];
-      for (const item of todo) {
-        out[item.key] = item.value; // the value that was sent
-        if (confirmed.has(item.key)) this.adv[item.key] = item.value;
-        else unconfirmed.push(item.key);
-      }
-      this.log("→ aovo controller sent: " + todo.map(i =>
-        i.key + " " + (i.key === "limit" ? i.value + " km/h" : i.value + "/10")).join(", "));
-      if (unconfirmed.length) {
-        this.log("aovo controller: sent but not confirmed (" + unconfirmed.join(", ") + ")");
-        out.unconfirmed = unconfirmed;
-      }
-      return out;
-    });
+    }
+    const out = {};
+    const unconfirmed = [];
+    for (const item of todo) {
+      out[item.key] = item.value; // the value that was sent
+      if (confirmed.has(item.key)) this.adv[item.key] = item.value;
+      else unconfirmed.push(item.key);
+    }
+    this.log("→ aovo controller sent: " + todo.map(i =>
+      i.key + " " + (i.key === "limit" ? i.value + " km/h" : i.value + "/10")).join(", "));
+    if (unconfirmed.length) {
+      this.log("aovo controller: not confirmed (" + unconfirmed.join(", ") + ")");
+    }
+    return out;
   };
 
   // Debug raw console: hex bytes to the data channel, or a literal AT command

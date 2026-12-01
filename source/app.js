@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.67";
+const APP_VERSION = "0.7.68";
 
 // -------------------------
 // 1. Localization dictionary
@@ -206,7 +206,7 @@ const i18n = {
     range_min: "min",
     range_max: "max",
     adv_title: "S limit & controller response (keyless)",
-    adv_note: "The S (top speed) limit is written with the display's own speed-limit command plus controller register 0x20, the same path the official app uses. It counts as saved only when the display reports the new value back. The Eco and D sliders also send their limits, but this firmware may ignore them, so they snap back to whatever the display reports. Acceleration and brake response (1 = soft, 10 = sharp) are motor-controller settings: they are read when Settings opens and only applied when the controller acknowledges them. Stop the scooter first.",
+    adv_note: "Debug note: the S limit is written through controller register 0x20 plus the display's speed-limit command, and is confirmed only when the display reports the new value. Acceleration and brake response (1 = soft, 10 = sharp) are controller registers 0x09/0x0A mirrored with display commands; the app re-reads the parameter block to confirm them. A slider applies as soon as it is released. Stop the scooter first.",
     adv_accel: "Acceleration response",
     adv_brake: "Brake response",
     adv_limit: r => `S limit (${r.min}\u2013${r.max} km/h)`,
@@ -215,6 +215,9 @@ const i18n = {
     adv_limit_failed: "S limit not applied by the scooter",
     adv_ctrl_not_confirmed: "sent; the controller did not confirm",
     adv_saved: "Response saved",
+    adv_accel_sent: "Acceleration sent",
+    adv_brake_sent: "Brake sent",
+    adv_no_change: "No change",
     adv_partial: "Saved; some values were not acknowledged",
     adv_not_confirmed: "The motor controller did not acknowledge the change",
     adv_reading: "Reading current values…",
@@ -449,7 +452,7 @@ const i18n = {
     range_min: "最小",
     range_max: "最大",
     adv_title: "S 档限速与控制器响应（无密钥）",
-    adv_note: "S（最高）档限速通过显示屏自身的限速命令并同时写入控制器寄存器 0x20，与官方 App 的做法一致；只有显示屏回报告新值后才算保存。Eco 与 D 档滑块也会下发各自限速，但此固件可能忽略，滑块会回弹为显示屏实际报告的值。加速与刹车响应（1 柔和，10 灵敏）属于电机控制器参数：打开设置时读取，只有控制器确认后才会应用。请先停车。",
+    adv_note: "调试说明：S 档限速通过控制器寄存器 0x20 和显示屏限速命令写入，只有显示屏回读新值才算确认。加速与刹车响应（1 = 柔和，10 = 灵敏）是控制器寄存器 0x09/0x0A，并通过显示屏命令镜像；应用会重新读取参数块来确认。松开滑块即立即生效。请先停车。",
     adv_accel: "加速响应",
     adv_brake: "刹车响应",
     adv_limit: r => `S 档限速（${r.min}–${r.max} km/h）`,
@@ -458,6 +461,9 @@ const i18n = {
     adv_limit_failed: "S 档限速未生效",
     adv_ctrl_not_confirmed: "已发送，控制器未确认",
     adv_saved: "响应已保存",
+    adv_accel_sent: "加速响应已发送",
+    adv_brake_sent: "刹车响应已发送",
+    adv_no_change: "无变化",
     adv_partial: "部分已保存，控制器未确认其余项",
     adv_not_confirmed: "电机控制器未确认此次修改",
     adv_reading: "正在读取当前值…",
@@ -800,10 +806,12 @@ function applyProtocolUi(dev) {
   // AovoPRO does not expose per-gear limits either: its speed limit is one
   // controller value. Hide the per-gear sliders for that protocol and use the
   // single speed limit in the controller section instead.
-  for (const id of ["speedTitle", "speedNote"]) {
-    const el = $(id);
-    if (el) el.hidden = zyd;
-  }
+  const speedTitle = $("speedTitle");
+  if (speedTitle) speedTitle.hidden = zyd;
+  // The long "written to datapoints…" note is implementation detail; keep it
+  // for Debug mode only.
+  const speedNote = $("speedNote");
+  if (speedNote) speedNote.hidden = zyd || !devMode;
   for (const id of ["speedEco", "speedD", "speedS"]) {
     const el = $(id);
     const field = el && el.closest(".field");
@@ -812,10 +820,14 @@ function applyProtocolUi(dev) {
   const speedActions = $("speedSaveBtn") && $("speedSaveBtn").closest(".sheet-actions");
   if (speedActions) speedActions.hidden = zyd;
   // Keyless-only sections.
-  for (const id of ["advTitle", "advNote", "advAccelField", "advBrakeField", "advLimitField", "advActions"]) {
+  for (const id of ["advTitle", "advAccelField", "advBrakeField", "advLimitField", "advActions"]) {
     const el = $(id);
     if (el) el.hidden = !zyd;
   }
+  // Long protocol/implementation notes are useful when debugging but should not
+  // clutter the normal Settings sheet.
+  const advNote = $("advNote");
+  if (advNote) advNote.hidden = !(zyd && devMode);
   const note = $("credZydtechNote");
   if (note) note.hidden = !zyd;
   renderWalkGearSetting(dev);
@@ -883,7 +895,6 @@ function applyStatic() {
   $("advAccelLabel").textContent = t.adv_accel;
   $("advBrakeLabel").textContent = t.adv_brake;
   renderAdvLimitLabel(importedDevices[activeIndex]);
-  $("advSaveBtn").textContent = t.adv_save;
   renderAdvVal("accel");
   renderAdvVal("brake");
   renderAdvVal("limit");
@@ -1516,63 +1527,64 @@ function loadAdvInputs(dev) {
 $("advAccel").addEventListener("input", () => renderAdvVal("accel"));
 $("advBrake").addEventListener("input", () => renderAdvVal("brake"));
 $("advLimit").addEventListener("input", () => renderAdvVal("limit"));
-$("advSaveBtn").addEventListener("click", async () => {
+// Apply each response/limit control as soon as it is changed. There is no
+// combined "Save settings" step: the S limit, acceleration and brake are
+// independent controller settings, and a combined status hid which part was
+// actually applied.
+let advApplyBusy = false;
+async function applyAdvSetting(key) {
   if (!tuya || tuya.kind !== "zydtech") { toast(t.status_disconnected); return; }
   if (!armed) { toast(t.arm_needed); return; }
-  const accel = Number($("advAccel").value);
-  const brake = Number($("advBrake").value);
-  const limitRange = speedRange(importedDevices[activeIndex], "s");
-  const limit = Math.max(limitRange.min, Math.min(limitRange.max, Math.round(Number($("advLimit").value))));
-  $("advStatus").textContent = "";
-  const v = {};
-  let limitOk = false;
-  // The S limit goes through the same path as the official app: controller
-  // register 0x20 plus the display's own speed-limit command. The display's
-  // report is the only proof, so setSpeedLimit() only returns true when it
-  // echoes the new value back.
+  if (advApplyBusy) return;
+  const dev = importedDevices[activeIndex] || {};
+  const status = $("advStatus");
+  const show = msg => {
+    if (!status) return;
+    status.textContent = msg || "";
+    if (msg) setTimeout(() => { if (status.textContent === msg) status.textContent = ""; }, 3000);
+  };
+  advApplyBusy = true;
   try {
-    limitOk = await tuya.setSpeedLimit(limit);
-    if (limitOk) v.limit = limit;
-  } catch (e) {
-    log("S limit write failed: " + (e && e.message ? e.message : e));
-  }
-  // Acceleration and brake response live on the motor controller; only the
-  // values it echoes back count. Unchanged values are not rewritten: this
-  // display never acknowledges them, so doing so would turn an ordinary
-  // "save the S limit" press into a false controller failure.
-  let ctrlUnchanged = false;
-  let ctrlUnconfirmed = false;
-  let ctrlError = false;
-  try {
+    if (key === "limit") {
+      const d = speedRange(dev, "s");
+      let v = Math.round(Number($("advLimit").value));
+      if (!Number.isFinite(v)) v = d.max;
+      v = Math.max(d.min, Math.min(d.max, v));
+      $("advLimit").value = String(v);
+      renderAdvVal("limit");
+      const ok = await tuya.setSpeedLimit(v);
+      if (ok) updateActiveDevice({ adv: Object.assign({}, dev.adv || {}, { limit: v }) });
+      show(ok ? t.adv_limit_saved : t.adv_limit_failed);
+      return;
+    }
+    const clamp = v => Math.max(1, Math.min(10, Math.round(Number(v))));
+    const accel = clamp($("advAccel").value);
+    const brake = clamp($("advBrake").value);
+    $("advAccel").value = String(accel);
+    $("advBrake").value = String(brake);
+    renderAdvVal("accel");
+    renderAdvVal("brake");
     const applied = await tuya.setAdvParams({ accel, brake });
     if (applied && applied.unchanged) {
-      ctrlUnchanged = true;
-    } else if (applied) {
-      ctrlUnconfirmed = !!(applied.unconfirmed && applied.unconfirmed.length);
+      show(t.adv_no_change);
+      return;
+    }
+    if (applied) {
       const values = Object.assign({}, applied);
       delete values.unconfirmed;
-      Object.assign(v, values);
+      updateActiveDevice({ adv: Object.assign({}, dev.adv || {}, values) });
     }
+    show(key === "accel" ? t.adv_accel_sent : t.adv_brake_sent);
   } catch (e) {
     log("controller write failed: " + (e && e.message ? e.message : e));
-    ctrlError = true;
+    show(t.adv_not_confirmed);
+  } finally {
+    advApplyBusy = false;
   }
-  const dev = importedDevices[activeIndex] || {};
-  updateActiveDevice({ adv: Object.assign({}, dev.adv || {}, v) });
-  loadAdvInputs(importedDevices[activeIndex] || {});
-  // Report each part separately: the S limit and the controller response are
-  // independent, and claiming "saved" for the whole group hid which one failed.
-  const bits = [limitOk ? t.adv_limit_saved : t.adv_limit_failed];
-  if (v.accel !== undefined) bits.push("accel " + v.accel + "/10");
-  if (v.brake !== undefined) bits.push("brake " + v.brake + "/10");
-  if (ctrlError) bits.push(t.adv_not_confirmed);
-  else if (ctrlUnconfirmed) bits.push(t.adv_ctrl_not_confirmed);
-  else if (!ctrlUnchanged && v.accel === undefined && v.brake === undefined) bits.push(t.adv_ctrl_not_confirmed);
-  const msg = bits.join(" \u00b7 ");
-  $("advStatus").textContent = msg;
-  toast(msg);
-  setTimeout(() => { $("advStatus").textContent = ""; }, 5000);
-});
+}
+$("advAccel").addEventListener("change", () => applyAdvSetting("accel"));
+$("advBrake").addEventListener("change", () => applyAdvSetting("brake"));
+$("advLimit").addEventListener("change", () => applyAdvSetting("limit"));
 
 // ---- export credentials + settings as a JSON backup ----
 function buildExport() {
@@ -3204,6 +3216,8 @@ function applyDevMode() {
   if (tabbar) tabbar.hidden = !devMode;
   if (!devMode) showView("ride");
   log("debug mode: " + (devMode ? "on" : "off"));
+  // The advanced note is only shown in Debug mode, so refresh its visibility.
+  applyProtocolUi(importedDevices[activeIndex]);
 }
 
 $("version").addEventListener("click", () => {
