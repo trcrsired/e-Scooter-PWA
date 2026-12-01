@@ -791,7 +791,21 @@
   const ADV_LIMIT_REG = 0x20;
   const ADV_SCALE = 3000;
   const ADV_LIMIT_SCALE = 10;
+  // AovoControl mirrors the response registers to the display with
+  // displayFrame(1, throttle) / displayFrame(2, brake) right after the
+  // controller write; without that the scooter can keep the old response.
+  const ADV_DISPLAY_FN = { accel: 1, brake: 2, limit: 3 };
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  // AovoControl's Decoder uses round(raw / 3000), not truncation. The stored
+  // value is close to, but not always an exact multiple of, the 1..10 step, so
+  // truncating made our slider show one level lower than the official app.
+  function responseFromRaw(raw) {
+    const v = Number(raw);
+    if (!Number.isFinite(v) || v <= 0) return 1;
+    if (v > 10) return Math.max(1, Math.min(10, Math.round(v / ADV_SCALE)));
+    return Math.max(1, Math.min(10, Math.round(v)));
+  }
 
   ZydtechBLE.prototype._absorbEscRegs = function (start, regs) {
     for (let i = 0; i < regs.length; i++) {
@@ -939,10 +953,10 @@
       // 0 means "the display echoed a register it does not have", not a real
       // response setting (the controller stores 3000..30000).
       if (accelRaw > 0 && brakeRaw > 0) {
-        // AovoPRO's parsingParams: (raw * 10) / 30000, integer division.
-        const scale = v => Math.max(1, Math.min(10, Math.floor((v * 10) / (ADV_SCALE * 10)) || 0));
-        this.adv.accel = scale(accelRaw);
-        this.adv.brake = scale(brakeRaw);
+        // AovoControl decodes these with round(raw / 3000). Truncating showed
+        // one level lower than the official app on the same controller value.
+        this.adv.accel = responseFromRaw(accelRaw);
+        this.adv.brake = responseFromRaw(brakeRaw);
         out.accel = this.adv.accel;
         out.brake = this.adv.brake;
       }
@@ -972,31 +986,67 @@
     const nLimit = Number(values && values.limit);
     const hasLimit = Number.isFinite(nLimit);
     const limit = hasLimit ? Math.max(10, Math.min(60, Math.round(nLimit))) : null;
+    // Only write values that differ from what the controller last reported.
+    // This display never relays the controller's 0x17 write reply, so rewriting
+    // an unchanged register cannot be acknowledged and used to make a plain
+    // "save the S limit" press look like a controller failure.
+    const todo = [];
+    if (this.adv.accel !== accel) {
+      todo.push({ key: "accel", reg: ADV_ACCEL_REG, value: accel, raw: accel * ADV_SCALE });
+    }
+    if (this.adv.brake !== brake) {
+      todo.push({ key: "brake", reg: ADV_BRAKE_REG, value: brake, raw: brake * ADV_SCALE });
+    }
+    if (hasLimit && this.adv.limit !== limit) {
+      todo.push({ key: "limit", reg: ADV_LIMIT_REG, value: limit, raw: limit * ADV_LIMIT_SCALE });
+    }
+    if (!todo.length) {
+      this.log("aovo controller: response settings unchanged (accel " + accel +
+        "/10, brake " + brake + "/10)");
+      return { unchanged: true };
+    }
     return this._withUF(async () => {
-      // AovoPRO writes each parameter in its own 0x17 frame (one register per
-      // frame), with a short settle time between them. The speed limit is
-      // register 0x20, scaled by 10 (km/h * 10, UI range 10..60).
+      // AovoControl writes each parameter in its own 0x17 frame (one register
+      // per frame), then mirrors it to the display with a display command. The
+      // speed limit is register 0x20, scaled by 10 (km/h * 10, UI range 10..60).
       const acked = [];
-      if (await this._modbusWriteRegisters(ADV_ACCEL_REG, [accel * ADV_SCALE])) acked.push("accel");
-      await pause(150);
-      if (await this._modbusWriteRegisters(ADV_BRAKE_REG, [brake * ADV_SCALE])) acked.push("brake");
-      await pause(150);
-      if (hasLimit && await this._modbusWriteRegisters(ADV_LIMIT_REG, [limit * ADV_LIMIT_SCALE])) acked.push("limit");
-      // The display accepts every frame on F1F1 even when it never forwards it
-      // to the motor controller, so only report what the controller echoed
-      // back. Otherwise the UI would claim a change that did not happen.
-      if (!acked.length) {
-        this.log("aovo controller: no acknowledgement from the motor controller");
-        throw new Error("the motor controller did not acknowledge the change");
+      for (const item of todo) {
+        if (await this._modbusWriteRegisters(item.reg, [item.raw])) acked.push(item.key);
+        await pause(150);
+        // AovoControl's setThrottleResponse / setBrakeResponse send
+        // displayFrame(1, value) / displayFrame(2, value) right after the
+        // register write. The display does not relay the controller's 0x17
+        // reply, and without this mirror the scooter can keep the old response
+        // even though the register write was accepted.
+        await this._sendDisplayFrame(ADV_DISPLAY_FN[item.key], item.value);
+        await pause(120);
       }
+      // This display usually does not relay the 0x17 write reply. Try one fresh
+      // read of registers 9..12 so a change that did stick can be reported as
+      // confirmed instead of guessed. If the display answers with its cached
+      // block, the values simply stay "sent, not confirmed".
+      const confirmed = new Set(acked);
+      try {
+        const regs = await this._modbusReadRegisters(ADV_ACCEL_REG, 4, 700);
+        if (regs && regs.length >= 2) {
+          const now = { accel: responseFromRaw(regs[0]), brake: responseFromRaw(regs[1]) };
+          for (const item of todo) {
+            if (item.key !== "limit" && now[item.key] === item.value) confirmed.add(item.key);
+          }
+        }
+      } catch (_) {}
       const out = {};
-      if (acked.includes("accel")) { this.adv.accel = accel; out.accel = accel; }
-      if (acked.includes("brake")) { this.adv.brake = brake; out.brake = brake; }
-      if (acked.includes("limit")) { this.adv.limit = limit; out.limit = limit; }
-      this.log("→ aovo controller set: " + acked.map(k =>
-        k + " " + (k === "limit" ? limit + " km/h" : { accel, brake }[k] + "/10")).join(", "));
-      if (acked.length < (hasLimit ? 3 : 2)) {
-        this.log("aovo controller: some registers were not acknowledged");
+      const unconfirmed = [];
+      for (const item of todo) {
+        out[item.key] = item.value; // the value that was sent
+        if (confirmed.has(item.key)) this.adv[item.key] = item.value;
+        else unconfirmed.push(item.key);
+      }
+      this.log("→ aovo controller sent: " + todo.map(i =>
+        i.key + " " + (i.key === "limit" ? i.value + " km/h" : i.value + "/10")).join(", "));
+      if (unconfirmed.length) {
+        this.log("aovo controller: sent but not confirmed (" + unconfirmed.join(", ") + ")");
+        out.unconfirmed = unconfirmed;
       }
       return out;
     });

@@ -50,25 +50,34 @@ scooter's datapoints.
   confined to that mode's range taken from the selected model (AOVO Pro S9:
   Eco 5–15, D 10–24, S 20–31). The sliders follow the live dp 101/102/103
   reports, so they show what the scooter actually has, not the model defaults.
-  The range is shown in each mode's label. Writing an exact or out-of-range
-  value is left to the raw Debug datapoint sender. On the keyless scooter the
+  The range is shown in each mode's label. The model's range is only the
+  default: **Custom speed ranges** in Settings lets you set your own minimum and
+  maximum per mode (1–60 km/h) for a scooter whose real limit differs, or to
+  test a value the model notes do not list. The scooter still enforces its own
+  physical maximum, and the raw Debug datapoint sender remains for one-off exact
+  values. On the keyless scooter the
   manufacturer only documents the **S (top speed)** limit as changeable, so
   our Settings expose a single **S limit** slider for that scooter. The
   protocol also carries Eco and D limits and the open-source AovoControl app
   sends all three, but this firmware is not known to honour Eco/D, so we do not
   promise them.
-- **S limit & controller response (keyless)** — the S limit slider is confined
-  to the model's S range (20–31 km/h on the AOVO Pro S9 / keyless profile).
+- **S limit & controller response (keyless)** — the S limit slider uses the
+  model's S range (20–31 km/h on the AOVO Pro S9 / keyless profile) unless
+  **Custom speed ranges** is enabled, in which case it uses your own bounds.
   The value is written the way the official app does it: controller register
   `0x20` (km/h × 10) plus the display's own speed-limit command
   (`5A FA 03 01 <value> A5 AF`). It only counts as saved when the display
   reports the new value back. Acceleration and brake response 1–10
   (motor-controller registers `0x09` / `0x0A`, 1 = soft, 10 = sharp) are read
   when Settings opens and cached per profile so the sliders are not blank
-  offline; they are written in UF mode and only count as applied when the
-  controller echoes the new value. This is refused while the scooter is
-  moving. The display accepts frames it never relays, so unacknowledged
-  changes are reported instead of pretending they were saved.
+  offline. The raw value is decoded with `round(raw / 3000)`, the same mapping
+  the reference app uses; truncating it showed one level lower. They are
+  written in UF mode and mirrored to the display with the official
+  `5A FA <fn> 01 <value> A5 AF` command (function 1 = acceleration, 2 = brake),
+  because the register write alone did not make the scooter use the new value.
+  This firmware does not relay the controller's `0x17` write reply, so the app
+  reports the value as **sent** and only marks it confirmed when a read-back
+  matches. This is refused while the scooter is moving.
 - **Start mode** — choose how the scooter pulls away (dp 16) right on the Ride
   dashboard: start directly on the throttle, or run/push to start.
 - **Panel units** — switch the speed unit shown on the scooter's *own* display

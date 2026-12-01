@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.65";
+const APP_VERSION = "0.7.66";
 
 // -------------------------
 // 1. Localization dictionary
@@ -159,6 +159,9 @@ const i18n = {
     device_name_label: "Scooter name",
     model_label: "Scooter model",
     model_note: "Sets the connection protocol and the per-mode speed ranges used by the sliders below.",
+    custom_range_label: "Custom speed ranges",
+    custom_range_note: "Use your own minimum and maximum for the speed sliders instead of the model's documented range. The scooter still enforces its own physical limit.",
+    custom_range_mode: name => `${name} range (km/h)`,
     protocol_label: "Connection protocol",
     protocol_note: "Auto-detect checks the device's GATT services after connecting. Choose Tuya for the keyed scooter, or AOVO / Zydtech for the keyless 365Scooter.",
     protocol_auto: "Auto-detect",
@@ -210,7 +213,7 @@ const i18n = {
     adv_save: "Save settings",
     adv_limit_saved: "S limit saved",
     adv_limit_failed: "S limit not applied by the scooter",
-    adv_ctrl_not_confirmed: "controller response not acknowledged",
+    adv_ctrl_not_confirmed: "sent; the controller did not confirm",
     adv_saved: "Response saved",
     adv_partial: "Saved; some values were not acknowledged",
     adv_not_confirmed: "The motor controller did not acknowledge the change",
@@ -399,6 +402,9 @@ const i18n = {
     device_name_label: "滑板车名称",
     model_label: "滑板车型号",
     model_note: "决定连接协议以及下方滑块各模式的允许速度范围。",
+    custom_range_label: "自定义速度范围",
+    custom_range_note: "使用自定义的速度滑块最小/最大值，而不是车型文档中的范围。车辆本身仍会限制其物理极限。",
+    custom_range_mode: name => `${name} 范围 (km/h)`,
     protocol_label: "连接协议",
     protocol_note: "自动检测会在连接后查看设备的 GATT 服务。带密钥的滑板车选 Tuya，无密钥的 365Scooter 选 AOVO / Zydtech。",
     protocol_auto: "自动检测",
@@ -450,7 +456,7 @@ const i18n = {
     adv_save: "保存设置",
     adv_limit_saved: "S 档限速已保存",
     adv_limit_failed: "S 档限速未生效",
-    adv_ctrl_not_confirmed: "控制器响应未确认",
+    adv_ctrl_not_confirmed: "已发送，控制器未确认",
     adv_saved: "响应已保存",
     adv_partial: "部分已保存，控制器未确认其余项",
     adv_not_confirmed: "电机控制器未确认此次修改",
@@ -574,12 +580,40 @@ let activeIndex = 0;
 // startup code can consult it without hitting the temporal dead zone.
 let connectedProtocol = null;
 
-function modelRanges(dev) {
+const RANGE_KEYS = ["eco", "d", "s"];
+// Generic bounds the AOVO app itself allows (1..60 km/h). Custom ranges are a
+// rider opt-in: the model's documented range stays the default.
+const RANGE_MIN = 1;
+const RANGE_MAX = 60;
+const rangeCap = k => k.charAt(0).toUpperCase() + k.slice(1);
+
+function defaultRanges(dev) {
   const key = (dev && dev.profile) || DEFAULT_MODEL;
   return (DEVICE_MODELS[key] || DEVICE_MODELS[DEFAULT_MODEL]).ranges;
 }
+// A profile can opt into custom slider bounds (`customRanges: true` plus its own
+// `ranges`). Validate on every read so a hand-edited backup cannot create an
+// inverted or absurd slider.
+function customRanges(dev) {
+  if (!dev || !dev.customRanges || !dev.ranges || typeof dev.ranges !== "object") return null;
+  const out = {};
+  for (const key of RANGE_KEYS) {
+    const r = dev.ranges[key];
+    if (!r || typeof r !== "object") return null;
+    const min = Math.round(Number(r.min));
+    const max = Math.round(Number(r.max));
+    if (!Number.isFinite(min) || !Number.isFinite(max)) return null;
+    const lo = Math.max(RANGE_MIN, Math.min(RANGE_MAX, min));
+    const hi = Math.max(RANGE_MIN, Math.min(RANGE_MAX, max));
+    out[key] = { min: Math.min(lo, hi), max: Math.max(lo, hi) };
+  }
+  return out;
+}
+function modelRanges(dev) {
+  return customRanges(dev) || defaultRanges(dev);
+}
 function speedRange(dev, key) {
-  return modelRanges(dev)[key] || DEVICE_MODELS[DEFAULT_MODEL].ranges[key];
+  return modelRanges(dev)[key] || defaultRanges(dev)[key];
 }
 // Protocol selection is per profile. `auto` asks the GATT service list; the
 // model supplies the fallback and the default for old saved profiles.
@@ -641,6 +675,118 @@ $("hideWalkToggle") && $("hideWalkToggle").addEventListener("change", () => {
   updateActiveDevice({ hideWalk: $("hideWalkToggle").checked });
   buildModeButtons();
 });
+
+// ---- custom speed ranges (per profile) ----
+// The model's documented range drives the sliders by default. A rider can opt
+// into their own min/max, for example to test a value the model notes do not
+// list; the values are clamped to 1..60 km/h and the scooter still enforces its
+// own physical maximum.
+function ensureCustomRangeRows() {
+  const box = $("customRangeRows");
+  if (!box || box.dataset.built) return;
+  box.dataset.built = "1";
+  box.textContent = "";
+  for (const key of RANGE_KEYS) {
+    const row = document.createElement("div");
+    row.className = "field";
+    const label = document.createElement("label");
+    label.id = "customRange" + rangeCap(key) + "Label";
+    const inline = document.createElement("div");
+    inline.className = "inline";
+    for (const which of ["min", "max"]) {
+      const inp = document.createElement("input");
+      inp.type = "number";
+      inp.id = "range" + rangeCap(key) + (which === "min" ? "Min" : "Max");
+      inp.min = String(RANGE_MIN);
+      inp.max = String(RANGE_MAX);
+      inp.step = "1";
+      inp.inputMode = "numeric";
+      inp.placeholder = which === "min" ? t.range_min : t.range_max;
+      inline.appendChild(inp);
+    }
+    row.appendChild(label);
+    row.appendChild(inline);
+    box.appendChild(row);
+  }
+}
+function seedCustomRanges(dev) {
+  const base = defaultRanges(dev);
+  const ranges = {};
+  for (const key of RANGE_KEYS) ranges[key] = { min: base[key].min, max: base[key].max };
+  return ranges;
+}
+function renderCustomRangeSetting(dev) {
+  ensureCustomRangeRows();
+  const d = dev || importedDevices[activeIndex] || {};
+  const on = !!d.customRanges;
+  const toggle = $("customRangeToggle");
+  if (toggle) toggle.checked = on;
+  const label = $("customRangeLabel");
+  if (label) label.textContent = t.custom_range_label;
+  const note = $("customRangeNote");
+  if (note) note.textContent = t.custom_range_note;
+  const fields = $("customRangeFields");
+  if (fields) fields.hidden = !on;
+  const r = modelRanges(d);
+  const zyd = connectedProtocol === "zydtech" || effectiveProtocol(d) === "zydtech";
+  for (const key of RANGE_KEYS) {
+    const minEl = $("range" + rangeCap(key) + "Min");
+    const maxEl = $("range" + rangeCap(key) + "Max");
+    if (!minEl || !maxEl) continue;
+    const row = minEl.closest(".field");
+    // The keyless scooter exposes only the S limit, so do not offer Eco/D
+    // ranges that have no visible slider.
+    if (row) row.hidden = zyd && key !== "s";
+    minEl.value = String(r[key].min);
+    maxEl.value = String(r[key].max);
+    minEl.placeholder = t.range_min;
+    maxEl.placeholder = t.range_max;
+    const lab = $("customRange" + rangeCap(key) + "Label");
+    if (lab) {
+      const name = key === "eco" ? t.mode_eco : key === "d" ? t.mode_d : t.mode_s;
+      lab.textContent = t.custom_range_mode(name);
+    }
+  }
+}
+$("customRangeToggle") && $("customRangeToggle").addEventListener("change", () => {
+  const dev = importedDevices[activeIndex];
+  if (!dev) return;
+  if ($("customRangeToggle").checked) {
+    // Start from the bounds currently in use so enabling the toggle does not
+    // move any value.
+    updateActiveDevice({ customRanges: true, ranges: customRanges(dev) || seedCustomRanges(dev) });
+  } else {
+    // Keep the stored bounds for later, but go back to the model defaults.
+    updateActiveDevice({ customRanges: false });
+  }
+  renderCustomRangeSetting(dev);
+  loadSpeedInputs(dev);
+  loadAdvInputs(dev);
+});
+$("customRangeRows") && $("customRangeRows").addEventListener("change", e => {
+  const el = e.target;
+  if (!el || !el.id || !/^range(Eco|D|S)(Min|Max)$/.test(el.id)) return;
+  const dev = importedDevices[activeIndex];
+  if (!dev) return;
+  const key = el.id.slice(5, el.id.length - 3).toLowerCase();
+  const which = el.id.endsWith("Min") ? "min" : "max";
+  const r = modelRanges(dev);
+  const ranges = {};
+  for (const k of RANGE_KEYS) ranges[k] = { min: r[k].min, max: r[k].max };
+  let v = Math.round(Number(el.value));
+  if (!Number.isFinite(v)) v = ranges[key][which];
+  v = Math.max(RANGE_MIN, Math.min(RANGE_MAX, v));
+  ranges[key][which] = v;
+  // Keep min <= max: moving one bound past the other carries the other with it
+  // instead of silently discarding the edit.
+  if (ranges[key].min > ranges[key].max) {
+    if (which === "min") ranges[key].max = v; else ranges[key].min = v;
+  }
+  updateActiveDevice({ customRanges: true, ranges });
+  renderCustomRangeSetting(dev);
+  loadSpeedInputs(dev);
+  loadAdvInputs(dev);
+});
 // Hide the Tuya credential fields for the keyless AOVO/Zydtech protocol. The
 // auto-off datapoint is Tuya-only, so that section is hidden too.
 function applyProtocolUi(dev) {
@@ -673,6 +819,7 @@ function applyProtocolUi(dev) {
   const note = $("credZydtechNote");
   if (note) note.hidden = !zyd;
   renderWalkGearSetting(dev);
+  renderCustomRangeSetting(dev);
   const offField = $("offlineLabel") && $("offlineLabel").closest(".field");
   const offActions = $("offlineSaveBtn") && $("offlineSaveBtn").closest(".sheet-actions");
   if (offField) offField.hidden = zyd;
@@ -686,6 +833,9 @@ $("modelSelect") && $("modelSelect").addEventListener("change", () => {
   const key = $("modelSelect").value;
   const m = DEVICE_MODELS[key];
   updateActiveDevice({ profile: key, protocol: (m && m.protocol) || "auto" });
+  // A custom range belonged to the previous model; seed it from the new model
+  // instead of keeping bounds that may not fit this scooter.
+  if (dev.customRanges) updateActiveDevice({ ranges: seedCustomRanges(dev) });
   loadSpeedInputs(dev);
   loadProtocolInput(dev);
   applyProtocolUi(dev);
@@ -717,6 +867,7 @@ function applyStatic() {
   $("protocolSelect").options[1].textContent = t.protocol_tuya;
   $("protocolSelect").options[2].textContent = t.protocol_zydtech;
   renderWalkGearSetting(importedDevices[activeIndex]);
+  renderCustomRangeSetting(importedDevices[activeIndex]);
   $("credZydtechNote").textContent = t.cred_zydtech;
   $("devicePickLabel").textContent = t.device_pick_label;
   $("deviceAddBtn").textContent = t.device_add;
@@ -1137,6 +1288,7 @@ function mergeImported(dev, i) {
   if (dev.adv && typeof dev.adv === "object") out.adv = dev.adv;
   if (typeof dev.hideWalk === "boolean") out.hideWalk = dev.hideWalk;
   if (dev.ranges && typeof dev.ranges === "object") out.ranges = dev.ranges;
+  if (typeof dev.customRanges === "boolean") out.customRanges = dev.customRanges;
   if (Number.isFinite(Number(dev.offline_min))) out.offline_min = Number(dev.offline_min);
   return out;
 }
@@ -1385,12 +1537,25 @@ $("advSaveBtn").addEventListener("click", async () => {
     log("S limit write failed: " + (e && e.message ? e.message : e));
   }
   // Acceleration and brake response live on the motor controller; only the
-  // values it echoes back count.
+  // values it echoes back count. Unchanged values are not rewritten: this
+  // display never acknowledges them, so doing so would turn an ordinary
+  // "save the S limit" press into a false controller failure.
+  let ctrlUnchanged = false;
+  let ctrlUnconfirmed = false;
+  let ctrlError = false;
   try {
     const applied = await tuya.setAdvParams({ accel, brake });
-    Object.assign(v, applied || {});
+    if (applied && applied.unchanged) {
+      ctrlUnchanged = true;
+    } else if (applied) {
+      ctrlUnconfirmed = !!(applied.unconfirmed && applied.unconfirmed.length);
+      const values = Object.assign({}, applied);
+      delete values.unconfirmed;
+      Object.assign(v, values);
+    }
   } catch (e) {
     log("controller write failed: " + (e && e.message ? e.message : e));
+    ctrlError = true;
   }
   const dev = importedDevices[activeIndex] || {};
   updateActiveDevice({ adv: Object.assign({}, dev.adv || {}, v) });
@@ -1400,7 +1565,9 @@ $("advSaveBtn").addEventListener("click", async () => {
   const bits = [limitOk ? t.adv_limit_saved : t.adv_limit_failed];
   if (v.accel !== undefined) bits.push("accel " + v.accel + "/10");
   if (v.brake !== undefined) bits.push("brake " + v.brake + "/10");
-  if (v.accel === undefined && v.brake === undefined) bits.push(t.adv_ctrl_not_confirmed);
+  if (ctrlError) bits.push(t.adv_not_confirmed);
+  else if (ctrlUnconfirmed) bits.push(t.adv_ctrl_not_confirmed);
+  else if (!ctrlUnchanged && v.accel === undefined && v.brake === undefined) bits.push(t.adv_ctrl_not_confirmed);
   const msg = bits.join(" \u00b7 ");
   $("advStatus").textContent = msg;
   toast(msg);

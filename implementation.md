@@ -134,10 +134,13 @@ to hide it again; the choice is remembered in `localStorage`):
   on the device profile (`profile`) and the sliders below re-bound to it. Only
   **AOVO Pro S9 (YFS-Z1)** exists so far; more can be added to `DEVICE_MODELS`.
 - **Speed limits** — the Eco / D / S maximum speed (dp 101 / 102 / 103, km/h),
-  set with a **slider** per mode confined to that mode's **fixed** range, taken
-  from the selected model (AOVO Pro S9: Eco 5–15, D 10–24, S 20–31) and shown in
-  the mode's label. The range is not editable here — writing an exact or
-  out-of-range value is done with the raw Debug datapoint sender. The value is
+  set with a **slider** per mode confined to that mode's range, taken from the
+  selected model (AOVO Pro S9: Eco 5–15, D 10–24, S 20–31) and shown in the
+  mode's label. The model range is the default; **Custom speed ranges** in
+  Settings opts a profile into its own min/max (1–60 km/h) per mode, stored on
+  the profile as `customRanges` + `ranges`. The scooter still enforces its own
+  physical maximum. Writing a one-off exact value is also possible with the raw
+  Debug datapoint sender. The value is
   stored per profile (saved even offline) and only the datapoints that changed
   are written.
 - **Start mode** — how the scooter pulls away from a standstill (dp 16, an
@@ -270,8 +273,9 @@ short display command `5A FA 03 01 <value> A5 AF` (function 3 = speed limit;
 functions 1/2 are throttle/brake response), then leave transparent mode
 (`A5 FF 00` ×5, `A5 02 FD` ×3) so the monitor stream resumes. The display never
 acknowledges the register write, so the change only counts as saved when the
-following type-1 report carries the new S value. The slider is confined to the
-model's S range (20–31 km/h on this profile). Raw Debug writes to dp 101/102/103
+following type-1 report carries the new S value. The slider uses the
+model's S range (20–31 km/h on this profile) unless **Custom speed ranges** is
+enabled. Raw Debug writes to dp 101/102/103
 still send the control frame for testing.
 
 The display also emits its own copy of that command while the app writes it,
@@ -302,9 +306,15 @@ streaming its own monitor frames. It does, however, push a cached parameter
 block right after UF mode starts (`01 03 00 09 08 …` with registers 9–12 and
 `01 03 00 20 04 …` with the speed limit), so those values are real controller
 data and the app caches every relayed register by address and uses it to fill
-the sliders. Writes are only reported as applied when the controller echoes the
-new value in a `01 17 …` reply; a frame that is accepted by the display but never
-relayed is reported as "not acknowledged" rather than silently pretended.
+the sliders. The response registers are decoded with `round(raw / 3000)`:
+AovoControl's `Decoder` and the controller's `value * 3000` write are both
+consistent with that, while truncating showed one level lower than the official
+app for the same raw value. Acceleration and brake writes are followed by the
+display mirror command (`5A FA 01/02 01 <value> A5 AF`), because AovoControl
+does the same and the register write alone left the old response active on this
+scooter. This firmware still does not relay the `0x17` write reply, so the app
+tries one read-back of registers 9–12 and otherwise reports the change as
+"sent, not confirmed" rather than pretending it was verified.
 
 ## Protocol note
 
