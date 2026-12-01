@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.59";
+const APP_VERSION = "0.7.60";
 
 // -------------------------
 // 1. Localization dictionary
@@ -560,6 +560,9 @@ const SPEED_DPS = [["eco", 101], ["d", 102], ["s", 103]];
 // can read the selected profile's model ranges during localization.
 let importedDevices = [];
 let activeIndex = 0;
+// Protocol that is actually connected right now. Declared before applyStatic so
+// startup code can consult it without hitting the temporal dead zone.
+let connectedProtocol = null;
 
 function modelRanges(dev) {
   const key = (dev && dev.profile) || DEFAULT_MODEL;
@@ -3018,11 +3021,6 @@ $("langSelect").addEventListener("change", () => setLang($("langSelect").value))
 // 9. BLE session
 // -------------------------
 let tuya = null;
-// Protocol that is actually connected right now. The mode buttons follow this,
-// not the saved profile, so Walk stays available on a Tuya scooter even if a
-// keyless model is selected for another profile.
-let connectedProtocol = null;
-
 const OPTIONAL_SERVICES = [
   ...TuyaBLE.SERVICE_UUIDS,
   // standard SIG services
