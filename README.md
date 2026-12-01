@@ -35,7 +35,10 @@ scooter's datapoints.
   (dp 8) right on the Ride dashboard; it nags you to switch the headlight on
   when you connect after dark (18:00–06:00).
 - **Cruise control** — a toggle for dp 13 on the Ride dashboard. dp 13 is the
-  confirmed cruise-control enable setting.
+  confirmed cruise-control enable setting. A collapsible "How cruise control
+  works" note below the toggles explains the official procedure: hold the
+  throttle steady for ~5 s until two beeps, release it, and the scooter holds
+  that speed; braking or twisting the throttle again cancels it.
 - **Scooter model & protocol** — pick your scooter from a list of supported
   models in Settings. Each model carries its own connection protocol and
   per-mode speed ranges (currently **AOVO Pro S9 (Tuya, keyed)** and

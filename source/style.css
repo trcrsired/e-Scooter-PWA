@@ -659,6 +659,27 @@ main { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
 .ride-controls .lock-btn { font-size: 0.9rem; }
 .ride-controls .lock-btn { margin-bottom: 0; }
 
+/* Collapsible helper text under the ride controls (how cruise control works). */
+.ride-help {
+  margin: 0 0 14px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card-2);
+}
+.ride-help > summary {
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.ride-help > p {
+  margin: 8px 0 2px;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
 .lock-btn {
   width: 100%;
   display: flex;

@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.61";
+const APP_VERSION = "0.7.62";
 
 // -------------------------
 // 1. Localization dictionary
@@ -139,6 +139,8 @@ const i18n = {
     cruise_off: "Cruise off",
     cruise_applied: v => `Cruise confirmed: ${v}`,
     cruise_rejected: v => `Cruise not applied (still ${v})`,
+    cruise_help_title: "How cruise control works",
+    cruise_help_body: "Hold the throttle steady for about 5 seconds: two beeps mean cruise control is engaged and you can release the throttle, and the scooter keeps the current speed. Braking or twisting the throttle again cancels it. Only use it on simple, quiet roads. The Cruise button above switches the feature on or off.",
     bt_name_label: "Bluetooth name filter",
     bt_name_note: "Only devices whose name starts with this appear in the chooser.",
     bt_name_prompt_title: "Remember this scooter?",
@@ -374,6 +376,8 @@ const i18n = {
     cruise_off: "定速巡航已关",
     cruise_applied: v => `定速巡航已确认：${v}`,
     cruise_rejected: v => `定速巡航未生效（仍为 ${v}）`,
+    cruise_help_title: "定速巡航怎么用",
+    cruise_help_body: "保持油门稳定约 5 秒：听到两声提示音表示定速巡航已开启，此时可以松开油门，车辆会保持当前速度。刹车或再次拧动油门会取消定速巡航。请仅在简单、空旷的路况下使用。上方的\u201c定速巡航\u201d按钮用于开启或关闭该功能。",
     bt_name_label: "蓝牙名称过滤",
     bt_name_note: "选择滑板车时，只显示名称以此开头的设备。",
     bt_name_prompt_title: "记住这台滑板车？",
@@ -777,6 +781,8 @@ function applyStatic() {
   $("lblMax").textContent = t.max;
   $("lblAvg").textContent = t.avg;
   $("lblTime").textContent = t.time;
+  $("cruiseHelpTitle").textContent = t.cruise_help_title;
+  $("cruiseHelpBody").textContent = t.cruise_help_body;
   $("announceTitle").textContent = t.announce_title;
   $("lblEvery").textContent = t.every_s;
   $("lblTimes").textContent = t.times;
