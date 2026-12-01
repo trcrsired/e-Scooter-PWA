@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.50";
+const APP_VERSION = "0.7.51";
 
 // -------------------------
 // 1. Localization dictionary
@@ -881,6 +881,7 @@ function openSettings() {
   // Rebind the speed sliders to the live values the scooter reported (dp
   // 101/102/103) instead of leaving the model's defaults in place.
   loadSpeedInputs(importedDevices[activeIndex]);
+  loadAdvInputs(importedDevices[activeIndex]);
   // Read the keyless scooter's response values when the sheet is opened rather
   // than right after connecting, so the parameter exchange never competes with
   // ride controls.
@@ -898,6 +899,7 @@ async function readAdvFromScooter() {
     const v = await tuya.readAdvParams();
     if (v) {
       updateAdvSliders(v);
+      updateActiveDevice({ adv: v });
       $("advStatus").textContent = "";
     } else {
       $("advStatus").textContent = t.adv_read_failed;
@@ -1259,6 +1261,12 @@ function updateAdvSliders(vals) {
     renderAdvVal("brake");
   }
 }
+// Restore the last values known for this profile, so the sliders show the
+// scooter's real settings even if the live read cannot complete.
+function loadAdvInputs(dev) {
+  const a = (dev && dev.adv) || {};
+  updateAdvSliders({ accel: a.accel, brake: a.brake });
+}
 $("advAccel").addEventListener("input", () => renderAdvVal("accel"));
 $("advBrake").addEventListener("input", () => renderAdvVal("brake"));
 $("advSaveBtn").addEventListener("click", async () => {
@@ -1268,7 +1276,10 @@ $("advSaveBtn").addEventListener("click", async () => {
   const brake = Number($("advBrake").value);
   $("advStatus").textContent = "";
   try {
-    await tuya.setAdvParams({ accel, brake });
+    const applied = await tuya.setAdvParams({ accel, brake });
+    const v = applied || { accel, brake };
+    updateActiveDevice({ adv: v });
+    updateAdvSliders(v);
     $("advStatus").textContent = t.adv_saved;
     setTimeout(() => { $("advStatus").textContent = ""; }, 2500);
     toast(t.adv_saved);

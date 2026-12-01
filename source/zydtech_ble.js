@@ -713,15 +713,30 @@
       // chunk (BleCore.startIdle -> sendCommand(3, 0, 16)) and then indexes the
       // block: acceleration response is register 9 (byte 18), brake response is
       // register 10 (byte 20). Reading only registers 9..10 is ignored by some
-      // firmware, so mirror the vendor's chunk.
-      const regs = await this._modbusReadRegisters(0, 16, 1500);
+      // firmware, so mirror the vendor's chunk. Retry once: the first request
+      // after entering UF mode is sometimes dropped while the display settles.
+      let regs = await this._modbusReadRegisters(0, 16, 800);
       if (!regs || regs.length < 11) {
+        this.log("aovo response read: no reply, retrying");
+        await pause(200);
+        regs = await this._modbusReadRegisters(0, 16, 1200);
+      }
+      if (!regs || regs.length < 11) {
+        // Some firmware only answers a direct two-register read.
+        const direct = await this._modbusReadRegisters(ADV_ACCEL_REG, 2, 1000);
+        if (direct && direct.length >= 2) regs = direct.slice();
+      }
+      if (!regs || regs.length < 2) {
         this.log("could not read acceleration/brake response");
         return null;
       }
       const clamp = v => Math.max(1, Math.min(10, Math.round(v / ADV_SCALE)));
-      this.adv.accel = clamp(regs[ADV_ACCEL_REG]);
-      this.adv.brake = clamp(regs[ADV_BRAKE_REG]);
+      // The 16-register reply is indexed from register 0; the fallback read
+      // starts at register 9, so its two values are at 0 and 1.
+      const accelRaw = regs.length > ADV_BRAKE_REG ? regs[ADV_ACCEL_REG] : regs[0];
+      const brakeRaw = regs.length > ADV_BRAKE_REG ? regs[ADV_BRAKE_REG] : regs[1];
+      this.adv.accel = clamp(accelRaw);
+      this.adv.brake = clamp(brakeRaw);
       this.log("aovo response: accel " + this.adv.accel + "/10, brake " + this.adv.brake + "/10");
       return { accel: this.adv.accel, brake: this.adv.brake };
     });
