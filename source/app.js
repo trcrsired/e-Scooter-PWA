@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.75";
+const APP_VERSION = "0.7.76";
 
 // -------------------------
 // 1. Localization dictionary
@@ -145,7 +145,7 @@ const i18n = {
     cruise_help_title: "How cruise control works",
     cruise_help_body: "Hold the throttle steady for about 5 seconds: two beeps mean cruise control is engaged and you can release the throttle, and the scooter keeps the current speed. Braking or twisting the throttle again cancels it. Only use it on simple, quiet roads. The Cruise button above switches the feature on or off.",
     gear_help_title: "What the gears do",
-    gear_help_body: "Walk is the 6 km/h walking-assist mode: it is meant for walking beside the scooter, the headlight may flash as a warning, and it is not an economy mode. Eco has the softest acceleration and the lowest top speed, so it uses the least energy. D is the balanced everyday mode: stronger acceleration and a higher top speed than Eco, and roughly 40% more energy than Eco. S is the sport mode: the sharpest acceleration and the highest top speed, and roughly twice the energy of Eco (about 100% more). These are approximate observed differences, not values the scooter reports; actual range also depends on speed, hills, rider weight and tyre pressure.",
+    gear_help_body: walk => `Walk is the ${walk} walking-assist mode: it is meant for walking beside the scooter, the headlight may flash as a warning, and it is not an economy mode. Eco has the softest acceleration and the lowest top speed, so it uses the least energy. D is the balanced everyday mode: stronger acceleration and a higher top speed than Eco, and roughly 40% more energy than Eco. S is the sport mode: the sharpest acceleration and the highest top speed, and roughly twice the energy of Eco (about 100% more). These are approximate observed differences, not values the scooter reports; actual range also depends on speed, hills, rider weight and tyre pressure.`,
     bt_name_label: "Bluetooth name filter",
     bt_name_note: "Only devices whose name starts with this appear in the chooser.",
     bt_name_prompt_title: "Remember this scooter?",
@@ -405,7 +405,7 @@ const i18n = {
     cruise_help_title: "定速巡航怎么用",
     cruise_help_body: "保持油门稳定约 5 秒：听到两声提示音表示定速巡航已开启，此时可以松开油门，车辆会保持当前速度。刹车或再次拧动油门会取消定速巡航。请仅在简单、空旷的路况下使用。上方的\u201c定速巡航\u201d按钮用于开启或关闭该功能。",
     gear_help_title: "各档位的作用",
-    gear_help_body: "步行档是 6 km/h 的助力模式，适合在旁边推行；前灯可能会闪烁作为提示，它并不是省电档。节能档的加速最柔和、最高速度最低，因此最省电。D 档是日常均衡档：加速和最高速度都比节能档更强，耗电大约比节能档多 40%。S 档是运动档：加速最猛、最高速度最高，耗电大约是节能档的两倍（约多 100%）。这些是近似观察值，车辆本身不会报告这些数据；实际续航还受速度、坡道、体重和胎压影响。",
+    gear_help_body: walk => `步行档是 ${walk} 的助力模式，适合在旁边推行；前灯可能会闪烁作为提示，它并不是省电档。节能档的加速最柔和、最高速度最低，因此最省电。D 档是日常均衡档：加速和最高速度都比节能档更强，耗电大约比节能档多 40%。S 档是运动档：加速最猛、最高速度最高，耗电大约是节能档的两倍（约多 100%）。这些是近似观察值，车辆本身不会报告这些数据；实际续航还受速度、坡道、体重和胎压影响。`,
     bt_name_label: "蓝牙名称过滤",
     bt_name_note: "选择滑板车时，只显示名称以此开头的设备。",
     bt_name_prompt_title: "记住这台滑板车？",
@@ -944,6 +944,27 @@ $("protocolSelect") && $("protocolSelect").addEventListener("change", () => {
   applyProtocolUi(dev);
 });
 
+// Speed units. Declared before applyStatic() because the gear help text quotes
+// the Walk speed in whatever unit the rider has picked.
+const UNITS = {
+  kmh: { speed: 1, speedLabel: "km/h", dist: 0.001, distKm: 1, distLabel: "km", distDec: 2, speak: { en: "kilometers per hour", zh: "\u516c\u91cc\u6bcf\u5c0f\u65f6" } },
+  mph: { speed: 0.621371, speedLabel: "mph", dist: 0.000621371, distKm: 0.621371, distLabel: "mi", distDec: 2, speak: { en: "miles per hour", zh: "\u82f1\u91cc\u6bcf\u5c0f\u65f6" } },
+  ms: { speed: 0.277778, speedLabel: "m/s", dist: 1, distKm: 1000, distLabel: "m", distDec: 1, speak: { en: "meters per second", zh: "\u7c73\u6bcf\u79d2" } },
+};
+const LS_UNIT = "escooter.unit";
+let unit = localStorage.getItem(LS_UNIT) || "kmh";
+if (!UNITS[unit]) unit = "kmh";
+
+// Walk is fixed at 6 km/h by the firmware; show it in the rider's unit.
+function fmtWalkSpeed() {
+  const u = UNITS[unit] || UNITS.kmh;
+  return (6 * u.speed).toFixed(2).replace(/\.?0+$/, "") + " " + u.speedLabel;
+}
+function renderGearHelp() {
+  $("gearHelpTitle").textContent = t.gear_help_title;
+  $("gearHelpBody").textContent = t.gear_help_body(fmtWalkSpeed());
+}
+
 function applyStatic() {
   document.documentElement.lang = lang;
   $("title").textContent = t.title;
@@ -1045,8 +1066,7 @@ function applyStatic() {
   $("lblTime").textContent = t.time;
   $("cruiseHelpTitle").textContent = t.cruise_help_title;
   $("cruiseHelpBody").textContent = t.cruise_help_body;
-  $("gearHelpTitle").textContent = t.gear_help_title;
-  $("gearHelpBody").textContent = t.gear_help_body;
+  renderGearHelp();
   $("announceTitle").textContent = t.announce_title;
   $("lblEvery").textContent = t.every_s;
   $("lblTimes").textContent = t.times;
@@ -2501,15 +2521,6 @@ function onDp(dp) {
 // -------------------------
 // 8b. Ride view: GPS speed, units, scooter read-outs, voice
 // -------------------------
-const UNITS = {
-  kmh: { speed: 1, speedLabel: "km/h", dist: 0.001, distKm: 1, distLabel: "km", distDec: 2, speak: { en: "kilometers per hour", zh: "\u516c\u91cc\u6bcf\u5c0f\u65f6" } },
-  mph: { speed: 0.621371, speedLabel: "mph", dist: 0.000621371, distKm: 0.621371, distLabel: "mi", distDec: 2, speak: { en: "miles per hour", zh: "\u82f1\u91cc\u6bcf\u5c0f\u65f6" } },
-  ms: { speed: 0.277778, speedLabel: "m/s", dist: 1, distKm: 1000, distLabel: "m", distDec: 1, speak: { en: "meters per second", zh: "\u7c73\u6bcf\u79d2" } },
-};
-const LS_UNIT = "escooter.unit";
-let unit = localStorage.getItem(LS_UNIT) || "kmh";
-if (!UNITS[unit]) unit = "kmh";
-
 const unitBtns = { kmh: $("unitKmh"), mph: $("unitMph"), ms: $("unitMs") };
 function setUnit(u) {
   if (!UNITS[u]) return;
@@ -2523,6 +2534,7 @@ function setUnit(u) {
   for (const [id, e] of rideCards) if (e.raw !== undefined) updateRideCard(id, e.raw);
   Geo.render();
   renderModeLimits();
+  renderGearHelp();
   updateRangeEstimate();
   if (typeof updateWarnUi === "function") updateWarnUi();
 }

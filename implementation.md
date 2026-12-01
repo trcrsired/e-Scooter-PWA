@@ -93,6 +93,8 @@ to hide it again; the choice is remembered in `localStorage`):
   Walk (not an economy mode), Eco (least energy), D (balanced, roughly 40% more
   energy than Eco) and S (most energy, roughly twice Eco), and labels the
   percentages as approximate observations rather than scooter-reported data.
+  The Walk speed quoted in that note is converted to the app's current unit,
+  and the note re-renders when the unit or language changes.
   Walk is hidden by
   a per-profile **Disable Walk gear**
   toggle in Settings; it defaults to on for the keyless three-gear protocol
