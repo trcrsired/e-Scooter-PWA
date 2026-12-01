@@ -144,6 +144,10 @@
       limit2: 24,
       limit3: 31,
     };
+    // Every control frame repeats the four limit bytes, so we must not send one
+    // until the display has told us the scooter's real limits; otherwise a
+    // gear/lock toggle would overwrite them with the placeholders above.
+    this._limitsKnown = false;
 
     this._onDataNotify = this._onDataNotify.bind(this);
     this._onCmdNotify = this._onCmdNotify.bind(this);
@@ -496,7 +500,10 @@
     const reg = u16(b, 21);                              // status flags
 
     this.state.gear = gear;
-    this.state.lock = !!(reg & (1 << 11));
+    // The status word's bit 11 is not the live lock state: it is set on every
+    // frame (it reads like a "lock feature enabled" flag), so it cannot drive
+    // the toggle. Lock state is tracked from the control frames we send; see
+    // sendDp(). The remaining flags decode correctly.
     this.state.light = !!(reg & (1 << 2));
     this.state.atmosphere = !!(reg & (1 << 15));
     this.state.cruise = !!(reg & (1 << 9));
@@ -510,7 +517,7 @@
     this._emit(18, DT.VALUE, escTemp * 10);           // °C * 10, UI dp 18 scale
     this._emit(12, DT.VALUE, totalTenths);            // 0.1 km, UI dp 12 scale
     this._emit(5, DT.VALUE, tripTenths);              // 0.1 km, UI dp 5 scale
-    this._emit(1, DT.BOOL, this.state.lock ? 1 : 0);
+    this._emit(8, DT.BOOL, this.state.light ? 1 : 0);
     this._emit(8, DT.BOOL, this.state.light ? 1 : 0);
     this._emit(11, DT.BOOL, this.state.metric ? 1 : 0);
     this._emit(13, DT.BOOL, this.state.cruise ? 1 : 0);
@@ -528,6 +535,7 @@
     this.state.limit1 = b[4] & 0xff;
     this.state.limit2 = b[5] & 0xff;
     this.state.limit3 = b[6] & 0xff;
+    this._limitsKnown = true;
     const now = [this.state.limitCruise, this.state.limit1, this.state.limit2, this.state.limit3].join("/");
     if (now !== prev) this.log("aovo limits (cruise/eco/d/s): " + now);
     this._emit(101, DT.VALUE, this.state.limit1);
@@ -546,6 +554,7 @@
   ZydtechBLE.prototype.sendDp = function (id, type, value) {
     if (!this.allowWrites) throw new Error("sending is disabled (arm-switch is off)");
     if (this._busy) throw new Error("a response read/write is in progress; try again in a moment");
+    if (!this._limitsKnown) throw new Error("waiting for the scooter's settings; try again in a moment");
     const n = Number(value);
     switch (Number(id)) {
       case 1: this.state.lock = !!(value === true || n); break;
@@ -569,6 +578,13 @@
         throw new Error("datapoint " + id + " is not supported by the AOVO/Zydtech protocol");
     }
     this._sendMonitor();
+    // The display reports no trustworthy live lock state, so reflect the value
+    // we just commanded (the control frame is a full state write). Defer it so
+    // the UI can register its "expect this value" callback first.
+    if (Number(id) === 1) {
+      const locked = this.state.lock;
+      setTimeout(() => this._emit(1, DT.BOOL, locked ? 1 : 0), 50);
+    }
     return true;
   };
 
@@ -580,13 +596,15 @@
     p[2] = 0x0a;
     // Control frames carry a 0-based gear (0=Eco, 1=D, 2=S); telemetry also
     // reports 0-based but the UI/dp 15 uses 1-based values.
+    // Bit 7 is the lock state, and it is INVERTED: 0 = locked, 1 = unlocked
+    // (ZydDash's display protocol notes). Sending 0 also clears the bit.
     p[3] = ((Math.max(1, Math.min(3, s.gear)) - 1) & 0x03) |
       (s.light ? 0x04 : 0) |
       (s.atmosphere ? 0x08 : 0) |
       (s.cruise ? 0x10 : 0) |
       (s.boot ? 0x20 : 0) |
       (s.metric ? 0x40 : 0) |
-      (s.lock ? 0x80 : 0);
+      (s.lock ? 0x00 : 0x80);
     p[4] = s.limitCruise & 0xff;
     p[5] = s.limit1 & 0xff;
     p[6] = s.limit2 & 0xff;

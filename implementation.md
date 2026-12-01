@@ -227,6 +227,13 @@ because the display has no per-field writable register. There is no key,
 pairing or app-layer encryption; the AT `AT+PWD[123456]` handshake is only a
 placebo and is not required.
 
+The control byte's bit 7 is the lock state, and it is **inverted**:
+`0 = locked`, `1 = unlocked`. The other bits are gear (0–1, 0-based),
+headlight (2), atmosphere light (3), cruise (4), start mode (5), units (6).
+The display's telemetry does not expose a trustworthy live lock state —
+status bit 11 is set on every frame — so the app tracks the lock state from
+the control frames it sends and reflects the commanded value.
+
 Acceleration and brake response live on the motor controller, not in the
 display state frame. AovoPRO enters UF mode (`A5 00 FF …`), then writes ESC
 registers `0x09` (acceleration) and `0x0A` (brake) with a MODBUS `0x17`
