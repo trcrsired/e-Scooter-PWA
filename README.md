@@ -30,7 +30,8 @@ scooter's datapoints.
   phone from locking while riding.
 - **Ride-mode switch** — 🚶 Walk / 🍃 Eco / 🛴 D / ⚡ S, straight from the main UI.
   Each gear shows its configured maximum speed under the button, in the app's
-  current speed unit (Walk is fixed at 6 km/h). A **Disable Walk gear** toggle in Settings hides Walk per
+  current speed unit (Walk is fixed at 6 km/h). A collapsible **What the gears
+  do** note explains the trade-offs. A **Disable Walk gear** toggle in Settings hides Walk per
   profile; it is on by default for the keyless three-gear scooter and off for
   the keyed one.
 - **Lock & headlight** — 🔒 Locked / 🔓 Unlocked (dp 1) and 💡 On / 🔌 Off

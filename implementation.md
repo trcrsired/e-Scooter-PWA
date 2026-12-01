@@ -83,7 +83,10 @@ to hide it again; the choice is remembered in `localStorage`):
   reversible action). Each gear also shows its configured maximum speed under
   the button (dp 101/102/103 when known, otherwise the profile range), converted
   to the app's current speed unit and shown as a bare number (Walk is fixed at
-  6 km/h). Walk is hidden by
+  6 km/h). A collapsible **What the gears do** note under the mode row explains
+  Walk (not an economy mode), Eco (least energy), D (balanced) and S (most
+  energy), and states that the scooter does not report per-gear energy
+  percentages. Walk is hidden by
   a per-profile **Disable Walk gear**
   toggle in Settings; it defaults to on for the keyless three-gear protocol
   (the control frame has no Walk position) and off for Tuya. A **lock toggle** (dp 1 — the scooter's
