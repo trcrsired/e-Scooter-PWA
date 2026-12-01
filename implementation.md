@@ -218,7 +218,7 @@ AB 01 19 03 05 0F 16 ... <crcLo> <crcHi> type 1: per-gear speed limits
 ```
 
 The CRC is MODBUS CRC16 over the first 23 bytes, stored low byte first. Type 0
-carries gear (0-based, +1 for the UI), SOC, speed (`u16BE / 1000` km/h), voltage
+carries SOC, speed (`u16BE / 1000` km/h), voltage
 (`u16BE / 10` V), current, temperatures, trip and total distance (`0.1 km`), and
 a status register whose bits map to headlight / cruise / start mode / units /
 lock. Type 1 carries the Eco / D / S limits in km/h. Controls are sent as one
@@ -226,6 +226,13 @@ complete 10-byte state frame (`AB 00 0A value cruise eco d s crcLo crcHi`),
 because the display has no per-field writable register. There is no key,
 pairing or app-layer encryption; the AT `AT+PWD[123456]` handshake is only a
 placebo and is not required.
+
+The gear is **not** in the telemetry either: byte 4 stays `0` whatever gear the
+display is in, and AovoPRO likewise keeps the gear as a local value and never
+reads it back. The app therefore tracks the gear it commanded and emits `dp 15`
+from that, both after a gear write and once on the first telemetry frame. A
+gear changed with the display's own button will not be noticed until the next
+gear write from the app.
 
 The control byte's bit 7 is the lock state, and it is **inverted**:
 `0 = locked`, `1 = unlocked`. The other bits are gear (0–1, 0-based),

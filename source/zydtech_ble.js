@@ -128,6 +128,7 @@
     this._keepTimer = null;
     this._keepBusy = false;
     this._lastTelemetryAt = 0;
+    this._gearReported = false;
 
     // Last values we know, needed because every control write is a complete
     // 10-byte state frame (the display has no per-field writable register).
@@ -362,6 +363,9 @@
   ZydtechBLE.prototype._onDataNotify = function (event) {
     const v = event.target.value;
     const bytes = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+    // While the display is in UF mode the motor controller answers directly;
+    // log its raw notifications so a missing/misparsed reply is diagnosable.
+    if (this._busy) this.log("← aovo raw (UF): " + hex(bytes));
     this._append(bytes);
     this._parseRx();
   };
@@ -487,9 +491,9 @@
     if (b.length < 25) return;
     this._lastTelemetryAt = Date.now();
 
-    // The wire reports a 0-based gear (0 = Eco, 1 = D, 2 = S); the PWA's dp 15
-    // and the control frame use 1-based values (1 = Eco, 2 = D, 3 = S).
-    const gear = (b[4] & 0xff) + 1;
+    // Byte 4 is not the live gear: it stays 0 whatever gear the display is in.
+    // AovoPRO also keeps the gear as a local value and never reads it back from
+    // telemetry, so dp 15 is driven by the control frame we send (see sendDp).
     const battery = b[5] & 0xff;
     const speed = Math.max(u16(b, 6), u16(b, 8)) / 1000; // km/h
     const voltage = u16(b, 10) / 10;                     // V
@@ -499,7 +503,6 @@
     const totalTenths = u24(b, 18);                      // 0.1 km
     const reg = u16(b, 21);                              // status flags
 
-    this.state.gear = gear;
     // The status word's bit 11 is not the live lock state: it is set on every
     // frame (it reads like a "lock feature enabled" flag), so it cannot drive
     // the toggle. Lock state is tracked from the control frames we send; see
@@ -510,7 +513,10 @@
     this.state.boot = !!(reg & (1 << 5));
     this.state.metric = !!(reg & (1 << 6));
 
-    this._emit(15, DT.ENUM, gear);
+    if (!this._gearReported) {
+      this._gearReported = true;
+      this._emit(15, DT.ENUM, this.state.gear);
+    }
     this._emit(3, DT.VALUE, battery);
     this._emit(2, DT.VALUE, Math.round(speed));       // km/h, UI dp 2 scale
     this._emit(20, DT.VALUE, Math.round(voltage * 100)); // V * 100, UI dp 20 scale
@@ -523,7 +529,7 @@
     this._emit(13, DT.BOOL, this.state.cruise ? 1 : 0);
     this._emit(16, DT.ENUM, this.state.boot ? 1 : 0);
 
-    this._telemetry = { gear, battery, speed, voltage, current, escTemp, tripTenths, totalTenths, reg };
+    this._telemetry = { gear: this.state.gear, battery, speed, voltage, current, escTemp, tripTenths, totalTenths, reg };
   };
 
   ZydtechBLE.prototype._parseConfig = function (b) {
@@ -578,12 +584,16 @@
         throw new Error("datapoint " + id + " is not supported by the AOVO/Zydtech protocol");
     }
     this._sendMonitor();
-    // The display reports no trustworthy live lock state, so reflect the value
-    // we just commanded (the control frame is a full state write). Defer it so
-    // the UI can register its "expect this value" callback first.
+    // The display reports neither a trustworthy live lock state nor the gear,
+    // so reflect the values we just commanded (the control frame is a full
+    // state write). Defer them so the UI can register its "expect this value"
+    // callback first.
     if (Number(id) === 1) {
       const locked = this.state.lock;
       setTimeout(() => this._emit(1, DT.BOOL, locked ? 1 : 0), 50);
+    } else if (Number(id) === 15) {
+      const gear = this.state.gear;
+      setTimeout(() => this._emit(15, DT.ENUM, gear), 50);
     }
     return true;
   };
@@ -594,8 +604,8 @@
     p[0] = this.head;
     p[1] = 0x00;
     p[2] = 0x0a;
-    // Control frames carry a 0-based gear (0=Eco, 1=D, 2=S); telemetry also
-    // reports 0-based but the UI/dp 15 uses 1-based values.
+    // Control frames carry a 0-based gear (0=Eco, 1=D, 2=S); the PWA's dp 15
+    // uses 1-based values.
     // Bit 7 is the lock state, and it is INVERTED: 0 = locked, 1 = unlocked
     // (ZydDash's display protocol notes). Sending 0 also clears the bit.
     p[3] = ((Math.max(1, Math.min(3, s.gear)) - 1) & 0x03) |
