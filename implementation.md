@@ -90,7 +90,7 @@ to hide it again; the choice is remembered in `localStorage`):
   the button (dp 101/102/103 when known, otherwise the profile range), converted
   to the app's current speed unit and shown as a bare number (Walk is fixed at
   6 km/h). A collapsible **What the gears do** note under the mode row explains
-  Walk (not an economy mode), Eco (the economy gear, least energy), D (the ride
+  Walk (not an economy mode), Eco (eco-friendly, least energy), D (the ride
   mode, roughly 40% more energy than Eco) and S (the sport mode, most energy,
   roughly twice Eco), and labels the
   percentages as approximate observations rather than scooter-reported data.

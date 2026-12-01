@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.77";
+const APP_VERSION = "0.7.78";
 
 // -------------------------
 // 1. Localization dictionary
@@ -145,7 +145,7 @@ const i18n = {
     cruise_help_title: "How cruise control works",
     cruise_help_body: "Hold the throttle steady for about 5 seconds: two beeps mean cruise control is engaged and you can release the throttle, and the scooter keeps the current speed. Braking or twisting the throttle again cancels it. Only use it on simple, quiet roads. The Cruise button above switches the feature on or off.",
     gear_help_title: "What the gears do",
-    gear_help_body: walk => `Walk is the ${walk} walking-assist mode: it is meant for walking beside the scooter, the headlight may flash as a warning, and it is not an economy mode. Eco (the economy gear) has the softest acceleration and the lowest top speed, so it uses the least energy. D is the ride mode: stronger acceleration and a higher top speed than Eco, and roughly 40% more energy than Eco. S is the sport mode: the sharpest acceleration and the highest top speed, and roughly twice the energy of Eco (about 100% more). These are approximate observed differences, not values the scooter reports; actual range also depends on speed, hills, rider weight and tyre pressure.`,
+    gear_help_body: walk => `Walk is the ${walk} walking-assist mode: it is meant for walking beside the scooter, the headlight may flash as a warning, and it is not an economy mode. Eco (eco-friendly) has the softest acceleration and the lowest top speed, so it uses the least energy. D is the ride mode: stronger acceleration and a higher top speed than Eco, and roughly 40% more energy than Eco. S is the sport mode: the sharpest acceleration and the highest top speed, and roughly twice the energy of Eco (about 100% more). These are approximate observed differences, not values the scooter reports; actual range also depends on speed, hills, rider weight and tyre pressure.`,
     bt_name_label: "Bluetooth name filter",
     bt_name_note: "Only devices whose name starts with this appear in the chooser.",
     bt_name_prompt_title: "Remember this scooter?",
