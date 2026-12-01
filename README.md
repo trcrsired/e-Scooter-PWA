@@ -47,19 +47,19 @@ scooter's datapoints.
   reports, so they show what the scooter actually has, not the model defaults.
   The range is shown in each mode's label. Writing an exact or out-of-range
   value is left to the raw Debug datapoint sender. On the keyless scooter the
-  display's per-gear limit bytes are ignored by the firmware (the 365Scooter
-  app has no per-gear speed UI either), so the app instead sets **one** maximum
-  speed on the motor controller, exactly like the AovoPRO app.
-- **Acceleration, brake & speed limit (keyless)** — Settings mirrors the
-  AovoPRO advanced screen: acceleration and brake response 1–10 (controller
-  registers `0x09` / `0x0A`, 1 = soft, 10 = sharp) and a single 10–60 km/h
-  speed limit (controller register `0x20`, value = km/h × 10). They are written
-  in UF mode and read back when Settings is opened; the last read is cached per
-  profile so the sliders are not blank offline. This is refused while the
-  scooter is moving. A slider is only treated as applied when the motor
-  controller echoes the new value back — the display accepts the frame even when
-  it never relays it, so a change it does not answer is reported as such
-  instead of pretending it was saved.
+  manufacturer only allows the **S (top speed)** limit to be changed — the Eco
+  and D limits are fixed — so that scooter gets a single **S limit** slider
+  instead of the per-mode ones.
+- **S limit & controller response (keyless)** — the S limit (10–60 km/h) is
+  sent to the display as the display's own type-1 configuration frame
+  (`ac 01 00 <cruise> <eco> <d> <s> …`) and only counts as saved when the
+  display reports the new value back. Acceleration and brake response 1–10
+  (motor-controller registers `0x09` / `0x0A`, 1 = soft, 10 = sharp) are read
+  when Settings opens and cached per profile so the sliders are not blank
+  offline; they are written in UF mode and only count as applied when the
+  controller echoes the new value. This is refused while the scooter is
+  moving. The display accepts frames it never relays, so unacknowledged
+  changes are reported instead of pretending they were saved.
 - **Start mode** — choose how the scooter pulls away (dp 16) right on the Ride
   dashboard: start directly on the throttle, or run/push to start.
 - **Panel units** — switch the speed unit shown on the scooter's *own* display

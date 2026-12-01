@@ -256,12 +256,14 @@ register 9 / byte 18 (acceleration) and register 10 / byte 20 (brake). The app
 reads this when Settings is opened, so the UF exchange never competes with
 riding controls. Writes are refused while the reported speed is above 1 km/h.
 
-The display's own type-1 limit bytes (Eco/D/S) are treated as read-only
-information for this protocol: this firmware does not apply writes to them, and
-neither AovoPRO nor the 365Scooter app offers per-gear speed settings. The
-Settings per-gear sliders are therefore hidden for the keyless scooter; its
-single speed limit is the controller register above. Raw Debug writes to dp
-101/102/103 still send the display frame for testing.
+The display's own type-1 limit bytes (Eco/D/S) are the only limit channel for
+this firmware. The manufacturer only allows the **S** limit to be changed; Eco
+and D are fixed. The app therefore sends a type-1 configuration frame
+(`ac 01 00 <cruise> <eco> <d> <s> 00…00 <crc>`), using the display's own reported
+values for cruise/Eco/D, and treats the change as saved only when a following
+type-1 report carries the new S value. The Settings per-gear sliders stay hidden
+for the keyless scooter. Raw Debug writes to dp 101/102/103 still send the
+control frame for testing.
 
 A stale connection's keep-alive is stopped as soon as the GATT link drops;
 otherwise its queued writes collide with the next connection (the "GATT

@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.56";
+const APP_VERSION = "0.7.57";
 
 // -------------------------
 // 1. Localization dictionary
@@ -198,12 +198,12 @@ const i18n = {
     speed_s: r => `S \u2014 dp 103 (${r.min}\u2013${r.max} km/h)`,
     range_min: "min",
     range_max: "max",
-    adv_title: "Response & speed limit (keyless)",
-    adv_note: "Controller settings: acceleration and brake response 1 (soft) to 10 (sharp), and a single maximum speed 10\u201360 km/h. Written directly to the motor controller only while the scooter is stopped; the current values are read when Settings opens.",
+    adv_title: "S limit & controller response (keyless)",
+    adv_note: "This scooter lets you change only its S (top speed) limit; the Eco and D limits are fixed. The S limit 10\u201360 km/h is sent through the display and counts as saved only when the display reports it back. Acceleration and brake response (1 = soft, 10 = sharp) are motor-controller settings: they are read when Settings opens and only applied when the controller acknowledges them. Stop the scooter first.",
     adv_accel: "Acceleration response",
     adv_brake: "Brake response",
-    adv_limit: "Speed limit (km/h)",
-    adv_save: "Save response",
+    adv_limit: "S limit (km/h)",
+    adv_save: "Save settings",
     adv_saved: "Response saved",
     adv_partial: "Saved; some values were not acknowledged",
     adv_not_confirmed: "The motor controller did not acknowledge the change",
@@ -431,12 +431,12 @@ const i18n = {
     speed_s: r => `运动 \u2014 dp 103（${r.min}\u2013${r.max} km/h）`,
     range_min: "最小",
     range_max: "最大",
-    adv_title: "响应与限速（无密钥）",
-    adv_note: "控制器设置：加速与刹车响应 1（柔和）到 10（灵敏），以及单一最高速度 10–60 km/h。仅在滑板车停止时直接写入电机控制器；打开设置时会读取当前值。",
+    adv_title: "S 档限速与控制器响应（无密钥）",
+    adv_note: "此车只能更改 S（最高）档限速，Eco 与 D 档限速固定。S 档限速 10–60 km/h 通过显示屏下发，只有在显示屏回报告新值后才会显示为已保存。加速与刹车响应（1 柔和，10 灵敏）属于电机控制器参数：打开设置时读取，只有控制器确认后才会应用。请先停车。",
     adv_accel: "加速响应",
     adv_brake: "刹车响应",
-    adv_limit: "限速（km/h）",
-    adv_save: "保存响应",
+    adv_limit: "S 档限速（km/h）",
+    adv_save: "保存设置",
     adv_saved: "响应已保存",
     adv_partial: "部分已保存，控制器未确认其余项",
     adv_not_confirmed: "电机控制器未确认此次修改",
@@ -1305,25 +1305,34 @@ $("advSaveBtn").addEventListener("click", async () => {
   const brake = Number($("advBrake").value);
   const limit = Number($("advLimit").value);
   $("advStatus").textContent = "";
+  const v = {};
+  let limitOk = false;
+  // The S limit goes through the display's own configuration frame: it is the
+  // only limit this scooter lets you change, and the controller-register path
+  // is not relayed by its firmware.
   try {
-    const applied = await tuya.setAdvParams({ accel, brake, limit });
-    const v = applied || {};
-    const dev = importedDevices[activeIndex] || {};
-    updateActiveDevice({ adv: Object.assign({}, dev.adv || {}, v) });
-    // Only show values the controller actually acknowledged; anything it did
-    // not answer keeps the value that is really on the scooter.
-    loadAdvInputs(importedDevices[activeIndex] || {});
-    const partial = Object.keys(v).length < 3;
-    $("advStatus").textContent = partial ? t.adv_partial : t.adv_saved;
-    setTimeout(() => { $("advStatus").textContent = ""; }, partial ? 5000 : 2500);
-    toast(partial ? t.adv_partial : t.adv_saved);
+    limitOk = await tuya.setSpeedLimit(limit);
+    if (limitOk) v.limit = limit;
   } catch (e) {
-    const msg = e && e.message ? e.message : String(e);
-    log("controller write failed: " + msg);
-    $("advStatus").textContent = t.adv_not_confirmed;
-    toast(t.adv_not_confirmed);
-    setTimeout(() => { $("advStatus").textContent = ""; }, 5000);
+    log("S limit write failed: " + (e && e.message ? e.message : e));
   }
+  // Acceleration and brake response live on the motor controller; only the
+  // values it echoes back count.
+  try {
+    const applied = await tuya.setAdvParams({ accel, brake });
+    Object.assign(v, applied || {});
+  } catch (e) {
+    log("controller write failed: " + (e && e.message ? e.message : e));
+  }
+  const dev = importedDevices[activeIndex] || {};
+  updateActiveDevice({ adv: Object.assign({}, dev.adv || {}, v) });
+  loadAdvInputs(importedDevices[activeIndex] || {});
+  const allOk = limitOk && v.accel !== undefined && v.brake !== undefined;
+  const none = !limitOk && v.accel === undefined && v.brake === undefined;
+  const msg = allOk ? t.adv_saved : none ? t.adv_not_confirmed : t.adv_partial;
+  $("advStatus").textContent = msg;
+  toast(msg);
+  setTimeout(() => { $("advStatus").textContent = ""; }, 5000);
 });
 
 // ---- export credentials + settings as a JSON backup ----

@@ -128,6 +128,7 @@
     this._busy = false;
     this._pendingRead = null;
     this._pendingWrite = null;
+    this._limitAck = null;
     this._rx = new Uint8Array(0);
     this._rxText = "";
     this._last = new Map();
@@ -270,6 +271,11 @@
       const pending = this._pendingWrite;
       this._pendingWrite = null;
       pending.resolve(false);
+    }
+    if (this._limitAck) {
+      const ack = this._limitAck;
+      this._limitAck = null;
+      ack.resolve(false);
     }
     this.escRegs = {};
     if (this._keepTimer) { clearInterval(this._keepTimer); this._keepTimer = null; }
@@ -558,11 +564,79 @@
     this.state.limit2 = b[5] & 0xff;
     this.state.limit3 = b[6] & 0xff;
     this._limitsKnown = true;
+    // A pending S-limit write is only successful when the display reports the
+    // new value back; the display accepting the frame proves nothing.
+    if (this._limitAck && this.state.limit3 === this._limitAck.want) {
+      const ack = this._limitAck;
+      this._limitAck = null;
+      ack.resolve(true);
+    }
     const now = [this.state.limitCruise, this.state.limit1, this.state.limit2, this.state.limit3].join("/");
     if (now !== prev) this.log("aovo limits (cruise/eco/d/s): " + now);
     this._emit(101, DT.VALUE, this.state.limit1);
     this._emit(102, DT.VALUE, this.state.limit2);
     this._emit(103, DT.VALUE, this.state.limit3);
+  };
+
+  // The display reports its own configuration as a 25-byte type-1 frame
+  // (ac 01 00 <cruise> <eco> <d> <s> 00…00 <crc>). Writing that same frame back
+  // is the display-native way to change a limit; the controller-register path
+  // (ESC 0x20) is not relayed by this firmware. Only the S limit is adjustable
+  // on this scooter — Eco and D are fixed — so the other three bytes are sent
+  // with the values the display itself reported.
+  ZydtechBLE.prototype._sendLimitsConfig = function () {
+    const s = this.state;
+    const p = new Uint8Array(25);
+    p[0] = this.head;
+    p[1] = 0x01;
+    p[2] = 0x00;
+    p[3] = s.limitCruise & 0xff;
+    p[4] = s.limit1 & 0xff;
+    p[5] = s.limit2 & 0xff;
+    p[6] = s.limit3 & 0xff;
+    const crc = crc16(p.subarray(0, 23));
+    p[23] = crc & 0xff;
+    p[24] = (crc >> 8) & 0xff;
+    this.log("→ aovo limits " + hex(p));
+    return this._writeData(p);
+  };
+
+  // Change the S (top speed) limit and wait for the display to report it back.
+  ZydtechBLE.prototype.setSpeedLimit = async function (kmh) {
+    const v = Math.round(Number(kmh));
+    if (!Number.isFinite(v) || v < 10 || v > 60) throw new Error("the S limit must be 10..60 km/h");
+    if (!this.allowWrites) throw new Error("sending is disabled (arm-switch is off)");
+    if (this._busy) throw new Error("a response read/write is in progress; try again in a moment");
+    if (!this._limitsKnown) throw new Error("waiting for the scooter's settings; try again in a moment");
+    const prev = this.state.limit3;
+    this.state.limit3 = v;
+    let timer = null;
+    const ack = new Promise(resolve => {
+      this._limitAck = { want: v, resolve };
+      timer = setTimeout(() => {
+        if (this._limitAck && this._limitAck.want === v) this._limitAck = null;
+        resolve(false);
+      }, 2000);
+    });
+    try {
+      await this._sendLimitsConfig();
+    } catch (e) {
+      clearTimeout(timer);
+      this._limitAck = null;
+      this.state.limit3 = prev;
+      throw e;
+    }
+    const ok = await ack;
+    clearTimeout(timer);
+    this._limitAck = null;
+    if (ok) {
+      this.log("aovo S limit set: " + v + " km/h");
+      this._emit(103, DT.VALUE, v);
+      return true;
+    }
+    this.state.limit3 = prev;
+    this.log("aovo S limit: the display did not report the new value");
+    return false;
   };
 
   ZydtechBLE.prototype._emit = function (id, type, value) {
