@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.70";
+const APP_VERSION = "0.7.71";
 
 // -------------------------
 // 1. Localization dictionary
@@ -142,7 +142,7 @@ const i18n = {
     cruise_help_title: "How cruise control works",
     cruise_help_body: "Hold the throttle steady for about 5 seconds: two beeps mean cruise control is engaged and you can release the throttle, and the scooter keeps the current speed. Braking or twisting the throttle again cancels it. Only use it on simple, quiet roads. The Cruise button above switches the feature on or off.",
     gear_help_title: "What the gears do",
-    gear_help_body: "Walk is the 6 km/h walking-assist mode: it is meant for walking beside the scooter, the headlight may flash as a warning, and it is not an economy mode. Eco has the softest acceleration and the lowest top speed, so it uses the least energy. D is the balanced everyday mode: stronger acceleration and a higher top speed than Eco. S is the sport mode: the sharpest acceleration and the highest top speed, so it uses the most energy. The scooter does not report a per-gear energy percentage; actual range also depends on speed, hills, rider weight and tyre pressure.",
+    gear_help_body: "Walk is the 6 km/h walking-assist mode: it is meant for walking beside the scooter, the headlight may flash as a warning, and it is not an economy mode. Eco has the softest acceleration and the lowest top speed, so it uses the least energy. D is the balanced everyday mode: stronger acceleration and a higher top speed than Eco, and roughly 40% more energy than Eco. S is the sport mode: the sharpest acceleration and the highest top speed, and roughly twice the energy of Eco (about 100% more). These are approximate observed differences, not values the scooter reports; actual range also depends on speed, hills, rider weight and tyre pressure.",
     bt_name_label: "Bluetooth name filter",
     bt_name_note: "Only devices whose name starts with this appear in the chooser.",
     bt_name_prompt_title: "Remember this scooter?",
@@ -390,7 +390,7 @@ const i18n = {
     cruise_help_title: "定速巡航怎么用",
     cruise_help_body: "保持油门稳定约 5 秒：听到两声提示音表示定速巡航已开启，此时可以松开油门，车辆会保持当前速度。刹车或再次拧动油门会取消定速巡航。请仅在简单、空旷的路况下使用。上方的\u201c定速巡航\u201d按钮用于开启或关闭该功能。",
     gear_help_title: "各档位的作用",
-    gear_help_body: "步行档是 6 km/h 的助力模式，适合在旁边推行；前灯可能会闪烁作为提示，它并不是省电档。节能档的加速最柔和、最高速度最低，因此最省电。D 档是日常均衡档：加速和最高速度都比节能档更强。S 档是运动档：加速最猛、最高速度最高，因此最费电。车辆不会报告各档位的耗电百分比；实际续航还受速度、坡道、体重和胎压影响。",
+    gear_help_body: "步行档是 6 km/h 的助力模式，适合在旁边推行；前灯可能会闪烁作为提示，它并不是省电档。节能档的加速最柔和、最高速度最低，因此最省电。D 档是日常均衡档：加速和最高速度都比节能档更强，耗电大约比节能档多 40%。S 档是运动档：加速最猛、最高速度最高，耗电大约是节能档的两倍（约多 100%）。这些是近似观察值，车辆本身不会报告这些数据；实际续航还受速度、坡道、体重和胎压影响。",
     bt_name_label: "蓝牙名称过滤",
     bt_name_note: "选择滑板车时，只显示名称以此开头的设备。",
     bt_name_prompt_title: "记住这台滑板车？",
