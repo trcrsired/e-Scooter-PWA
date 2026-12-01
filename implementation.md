@@ -261,9 +261,11 @@ this firmware. The manufacturer only allows the **S** limit to be changed; Eco
 and D are fixed. The app therefore sends a type-1 configuration frame
 (`ac 01 00 <cruise> <eco> <d> <s> 00…00 <crc>`), using the display's own reported
 values for cruise/Eco/D, and treats the change as saved only when a following
-type-1 report carries the new S value. The Settings per-gear sliders stay hidden
-for the keyless scooter. Raw Debug writes to dp 101/102/103 still send the
-control frame for testing.
+type-1 report carries the new S value. The slider is confined to the model's S
+range (20–31 km/h): sending a larger value is accepted by the display but does
+not make the scooter faster, since its own maximum still caps the speed. The
+Settings per-gear sliders stay hidden for the keyless scooter. Raw Debug writes
+to dp 101/102/103 still send the control frame for testing.
 
 A stale connection's keep-alive is stopped as soon as the GATT link drops;
 otherwise its queued writes collide with the next connection (the "GATT

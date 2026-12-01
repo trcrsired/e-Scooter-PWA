@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.57";
+const APP_VERSION = "0.7.58";
 
 // -------------------------
 // 1. Localization dictionary
@@ -199,10 +199,10 @@ const i18n = {
     range_min: "min",
     range_max: "max",
     adv_title: "S limit & controller response (keyless)",
-    adv_note: "This scooter lets you change only its S (top speed) limit; the Eco and D limits are fixed. The S limit 10\u201360 km/h is sent through the display and counts as saved only when the display reports it back. Acceleration and brake response (1 = soft, 10 = sharp) are motor-controller settings: they are read when Settings opens and only applied when the controller acknowledges them. Stop the scooter first.",
+    adv_note: "This scooter lets you change only its S (top speed) limit; the Eco and D limits are fixed. The S limit is confined to this model's S range and sent through the display: it counts as saved only when the display reports the new value back, and the scooter will not exceed its own maximum whatever the display shows. Acceleration and brake response (1 = soft, 10 = sharp) are motor-controller settings: they are read when Settings opens and only applied when the controller acknowledges them. Stop the scooter first.",
     adv_accel: "Acceleration response",
     adv_brake: "Brake response",
-    adv_limit: "S limit (km/h)",
+    adv_limit: r => `S limit (${r.min}\u2013${r.max} km/h)`,
     adv_save: "Save settings",
     adv_saved: "Response saved",
     adv_partial: "Saved; some values were not acknowledged",
@@ -432,10 +432,10 @@ const i18n = {
     range_min: "最小",
     range_max: "最大",
     adv_title: "S 档限速与控制器响应（无密钥）",
-    adv_note: "此车只能更改 S（最高）档限速，Eco 与 D 档限速固定。S 档限速 10–60 km/h 通过显示屏下发，只有在显示屏回报告新值后才会显示为已保存。加速与刹车响应（1 柔和，10 灵敏）属于电机控制器参数：打开设置时读取，只有控制器确认后才会应用。请先停车。",
+    adv_note: "此车只能更改 S（最高）档限速，Eco 与 D 档限速固定。S 档限速限定在该车型的 S 档范围内，并通过显示屏下发：只有显示屏回报告新值后才算保存；无论显示屏显示多少，车辆都不会超过自身的最高速度。加速与刹车响应（1 柔和，10 灵敏）属于电机控制器参数：打开设置时读取，只有控制器确认后才会应用。请先停车。",
     adv_accel: "加速响应",
     adv_brake: "刹车响应",
-    adv_limit: "S 档限速（km/h）",
+    adv_limit: r => `S 档限速（${r.min}–${r.max} km/h）`,
     adv_save: "保存设置",
     adv_saved: "响应已保存",
     adv_partial: "部分已保存，控制器未确认其余项",
@@ -689,7 +689,7 @@ function applyStatic() {
   $("advNote").textContent = t.adv_note;
   $("advAccelLabel").textContent = t.adv_accel;
   $("advBrakeLabel").textContent = t.adv_brake;
-  $("advLimitLabel").textContent = t.adv_limit;
+  renderAdvLimitLabel(importedDevices[activeIndex]);
   $("advSaveBtn").textContent = t.adv_save;
   renderAdvVal("accel");
   renderAdvVal("brake");
@@ -921,7 +921,7 @@ async function readAdvFromScooter() {
   try {
     const v = await tuya.readAdvParams();
     if (v) {
-      updateAdvSliders(v);
+      updateAdvSliders(v, importedDevices[activeIndex]);
       const dev = importedDevices[activeIndex] || {};
       updateActiveDevice({ adv: Object.assign({}, dev.adv || {}, v) });
       $("advStatus").textContent = "";
@@ -1274,7 +1274,24 @@ function renderAdvVal(key) {
   const out = key === "accel" ? $("advAccelVal") : key === "brake" ? $("advBrakeVal") : $("advLimitVal");
   if (el && out) out.textContent = el.value + (key === "limit" ? " km/h" : " / 10");
 }
-function updateAdvSliders(vals) {
+// The S limit is confined to the active profile's S range (AOVO Pro S9 /
+// keyless: 20-31 km/h). The scooter will not go faster than its own maximum
+// even if a larger value is sent, so offering a generic 10-60 range only
+// suggested a speed it cannot reach. Exact/out-of-range values stay in Debug.
+function renderAdvLimitLabel(dev) {
+  const d = speedRange(dev, "s");
+  const el = $("advLimit");
+  if (el) {
+    el.min = String(d.min);
+    el.max = String(d.max);
+    const v = Math.round(Number(el.value));
+    el.value = String(Math.max(d.min, Math.min(d.max, Number.isFinite(v) ? v : d.max)));
+  }
+  const label = $("advLimitLabel");
+  if (label) label.textContent = typeof t.adv_limit === "function" ? t.adv_limit(d) : t.adv_limit;
+  renderAdvVal("limit");
+}
+function updateAdvSliders(vals, dev) {
   if (!vals) return;
   if (Number.isFinite(Number(vals.accel))) {
     $("advAccel").value = String(Math.max(1, Math.min(10, Math.round(vals.accel))));
@@ -1285,15 +1302,17 @@ function updateAdvSliders(vals) {
     renderAdvVal("brake");
   }
   if (Number.isFinite(Number(vals.limit))) {
-    $("advLimit").value = String(Math.max(10, Math.min(60, Math.round(vals.limit))));
+    const d = speedRange(dev || importedDevices[activeIndex], "s");
+    $("advLimit").value = String(Math.max(d.min, Math.min(d.max, Math.round(vals.limit))));
     renderAdvVal("limit");
   }
 }
 // Restore the last values known for this profile, so the sliders show the
 // scooter's real settings even if the live read cannot complete.
 function loadAdvInputs(dev) {
+  renderAdvLimitLabel(dev);
   const a = (dev && dev.adv) || {};
-  updateAdvSliders({ accel: a.accel, brake: a.brake, limit: a.limit });
+  updateAdvSliders({ accel: a.accel, brake: a.brake, limit: a.limit }, dev);
 }
 $("advAccel").addEventListener("input", () => renderAdvVal("accel"));
 $("advBrake").addEventListener("input", () => renderAdvVal("brake"));
@@ -1303,7 +1322,8 @@ $("advSaveBtn").addEventListener("click", async () => {
   if (!armed) { toast(t.arm_needed); return; }
   const accel = Number($("advAccel").value);
   const brake = Number($("advBrake").value);
-  const limit = Number($("advLimit").value);
+  const limitRange = speedRange(importedDevices[activeIndex], "s");
+  const limit = Math.max(limitRange.min, Math.min(limitRange.max, Math.round(Number($("advLimit").value))));
   $("advStatus").textContent = "";
   const v = {};
   let limitOk = false;
