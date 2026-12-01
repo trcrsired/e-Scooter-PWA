@@ -2,7 +2,7 @@
 // 0. Version — the single source of truth for "is the browser running the
 //    latest build?". Bump this on EVERY change; it is shown in the app bar.
 // -------------------------
-const APP_VERSION = "0.7.49";
+const APP_VERSION = "0.7.50";
 
 // -------------------------
 // 1. Localization dictionary
@@ -878,6 +878,9 @@ function openSettings() {
   requestAnimationFrame(() => overlay.classList.add("open"));
   // Voice lists are sometimes empty until the engine has warmed up; refresh.
   if (typeof populateVoices === "function") populateVoices();
+  // Rebind the speed sliders to the live values the scooter reported (dp
+  // 101/102/103) instead of leaving the model's defaults in place.
+  loadSpeedInputs(importedDevices[activeIndex]);
   // Read the keyless scooter's response values when the sheet is opened rather
   // than right after connecting, so the parameter exchange never competes with
   // ride controls.
@@ -1167,6 +1170,30 @@ function loadSpeedInputs(dev) {
     const kmh = Number(s[key]);
     const v = Number.isFinite(kmh) && kmh > 0 ? Math.round(kmh) : d.max;
     el.value = String(Math.max(d.min, Math.min(d.max, v)));
+    renderSpeedVal(key);
+  }
+}
+
+// dp 101/102/103 are the scooter's real per-mode limits. Mirror them into the
+// active profile and the Settings sliders, otherwise the sliders keep showing
+// the model's defaults instead of what the scooter actually reports.
+function updateSpeedFromDp(id, value) {
+  const hit = SPEED_DPS.find(([, dp]) => dp === id);
+  if (!hit) return;
+  const key = hit[0];
+  const n = Number(value);
+  if (!Number.isFinite(n)) return;
+  const dev = importedDevices[activeIndex];
+  if (!dev) return;
+  if (!dev.speeds) dev.speeds = {};
+  if (Number(dev.speeds[key]) !== n) {
+    dev.speeds[key] = n;
+    persistDevices();
+  }
+  const el = speedInputEl(key);
+  if (el && document.activeElement !== el) {
+    const d = speedRange(dev, key);
+    el.value = String(Math.max(d.min, Math.min(d.max, n)));
     renderSpeedVal(key);
   }
 }
@@ -2056,6 +2083,7 @@ function onDp(dp) {
   updateCruise(dp.id, dp.value, dp.type);
   updateStartMode(dp.id, dp.value, dp.type);
   updatePanelUnit(dp.id, dp.value, dp.type);
+  updateSpeedFromDp(dp.id, dp.value);
   updateOffline(dp.id, dp.value);
 }
 

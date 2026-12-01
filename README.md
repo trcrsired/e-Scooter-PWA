@@ -43,8 +43,10 @@ scooter's datapoints.
 - **Speed limits** — set the Eco / D / S maximum speed (km/h) in Settings
   (datapoints 101 / 102 / 103) with a slider per mode, confined to that mode's
   range taken from the selected model (AOVO Pro S9: Eco 5–15, D 10–24,
-  S 20–31). The range is shown in each mode's label. Writing an exact or
-  out-of-range value is left to the raw Debug datapoint sender.
+  S 20–31). The sliders follow the live dp 101/102/103 reports, so they show
+  what the scooter actually has, not the model defaults. The range is shown in
+  each mode's label. Writing an exact or out-of-range value is left to the raw
+  Debug datapoint sender.
 - **Acceleration & brake response (keyless)** — two 1–10 sliders in Settings,
   matching the AovoPRO app. They are written to controller registers `0x09` /
   `0x0A` in UF mode (1 = soft, 10 = sharp); the current values are read from
