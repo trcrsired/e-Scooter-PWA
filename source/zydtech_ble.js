@@ -451,15 +451,51 @@
         }
       }
 
-      // 0xA5 transport/UF frames are 8 bytes ending in 0x5A and have no CRC.
-      // We do not need them, but they must not be mistaken for a 25-byte
-      // monitor frame (their byte 2 is 0xFF/0xFD, not a length).
+      // The display's own command echo is 5A FA <fn> 01 <value> A5 AF. It has
+      // no CRC and is not a transport frame, but its trailing A5 AF must not be
+      // read as a transport frame or as a 0xAF monitor header: doing that used
+      // to leave the parser stuck on the trailing A5 forever, after which no
+      // telemetry, gear or limit report was ever parsed again.
+      if (head === 0x5a) {
+        if (buf.length - off < 2) break;
+        if (buf[off + 1] === 0xfa) {
+          let end = -1;
+          const lim = Math.min(buf.length, off + 16);
+          for (let i = off + 2; i + 1 < lim; i++) {
+            if (buf[i] === HEAD_TRAN && buf[i + 1] === HEAD_EPF) { end = i + 1; break; }
+          }
+          if (end < 0) {
+            // Wait for the rest of the frame, but never stall forever on a
+            // stray 0x5A byte that is not really the start of one.
+            if (buf.length - off < 16) break;
+            off++;
+            continue;
+          }
+          off = end + 1;
+          continue;
+        }
+        off++;
+        continue;
+      }
+
+      // 0xA5 transport/UF frames end in 0x5A and have no CRC. Only the command
+      // shapes we know are treated as frames; any other 0xA5 (for example the
+      // A5 of a display echo, or a CRC byte) is skipped instead of swallowing
+      // everything up to the next random 0x5A.
       if (head === HEAD_TRAN) {
+        const b1 = buf[off + 1];
+        const known = b1 === 0x00 || b1 === 0xff || b1 === 0x02 || b1 === 0xfd;
+        if (!known) { off++; continue; }
         let end = -1;
-        for (let i = off + 1; i < Math.min(buf.length, off + 32); i++) {
+        const lim = Math.min(buf.length, off + 16);
+        for (let i = off + 2; i < lim; i++) {
           if (buf[i] === END_TRAN) { end = i; break; }
         }
-        if (end < 0) break; // wait for the rest of the frame
+        if (end < 0) {
+          if (buf.length - off < 16) break; // wait for the rest of the frame
+          off++; // stray 0xA5: resynchronise instead of stalling
+          continue;
+        }
         off = end + 1;
         continue;
       }
@@ -477,6 +513,15 @@
       if (buf.length - off < len) break;
 
       const frame = buf.slice(off, off + len);
+      const want = (frame[len - 2] & 0xff) | ((frame[len - 1] & 0xff) << 8);
+      const got = crc16(frame.subarray(0, len - 2));
+      if (want !== got) {
+        // Not a real monitor frame: this byte was a 0xAB/0xAC/0xAF inside some
+        // other frame. Advance one byte so the stream can resynchronise rather
+        // than throwing away 25 bytes of good data.
+        off++;
+        continue;
+      }
       off += len;
       this._parseFrame(frame);
     }
@@ -544,7 +589,6 @@
     this._emit(18, DT.VALUE, escTemp * 10);           // °C * 10, UI dp 18 scale
     this._emit(12, DT.VALUE, totalTenths);            // 0.1 km, UI dp 12 scale
     this._emit(5, DT.VALUE, tripTenths);              // 0.1 km, UI dp 5 scale
-    this._emit(8, DT.BOOL, this.state.light ? 1 : 0);
     this._emit(8, DT.BOOL, this.state.light ? 1 : 0);
     this._emit(11, DT.BOOL, this.state.metric ? 1 : 0);
     this._emit(13, DT.BOOL, this.state.cruise ? 1 : 0);

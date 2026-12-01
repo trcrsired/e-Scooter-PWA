@@ -274,6 +274,16 @@ following type-1 report carries the new S value. The slider is confined to the
 model's S range (20–31 km/h on this profile). Raw Debug writes to dp 101/102/103
 still send the control frame for testing.
 
+The display also emits its own copy of that command while the app writes it,
+e.g. `5A FA FF 03 03 04 1C A5 AF`. That frame has no CRC, and its trailing
+`A5 AF` must be skipped as part of it: treating the `A5` as a transport frame
+(or the `AF` as an ePowerFun monitor header) leaves the receive parser waiting
+for a `5A` that never arrives, after which **no** telemetry, gear or limit
+report is parsed again. The parser recognises `5A FA … A5 AF` as one frame and
+only treats the transport frames it really sends (`A5 00 FF …`, `A5 FF 00 …`,
+`A5 02 FD 5A`) as transport frames. On a CRC mismatch it advances one byte and
+resynchronises instead of discarding 25 bytes.
+
 The per-mode Eco/D/S limit bytes are part of the same 10-byte control frame, and
 the open-source AovoControl app exposes sliders for all three (its generic range
 is 1–60 km/h). It writes all three values and does not verify the echo, so the
