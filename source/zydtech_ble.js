@@ -145,7 +145,10 @@
       light: false,
       atmosphere: false,
       cruise: false,
-      boot: false,
+      // Status/flag bit 5. 1 = zero-start (ride off from the throttle with no
+      // kick), 0 = kick/push to start. The UI's dp 16 uses the opposite
+      // convention, so it is inverted at the boundaries below.
+      zeroStart: false,
       metric: false,
       lock: false,
       limitCruise: 3,
@@ -577,7 +580,7 @@
     this.state.light = !!(reg & (1 << 2));
     this.state.atmosphere = !!(reg & (1 << 15));
     this.state.cruise = !!(reg & (1 << 9));
-    this.state.boot = !!(reg & (1 << 5));
+    this.state.zeroStart = !!(reg & (1 << 5));
     this.state.metric = !!(reg & (1 << 6));
     this.state.gear = gear;
     this.state.lock = !(reg & (1 << 11));
@@ -593,7 +596,10 @@
     this._emit(8, DT.BOOL, this.state.light ? 1 : 0);
     this._emit(11, DT.BOOL, this.state.metric ? 1 : 0);
     this._emit(13, DT.BOOL, this.state.cruise ? 1 : 0);
-    this._emit(16, DT.ENUM, this.state.boot ? 1 : 0);
+    // Bit 5 is zero-start (1 = start directly off the throttle). dp 16 is the
+    // reverse: 0 = start directly, 1 = run/push to start. Invert it here so the
+    // two options are not swapped in the UI.
+    this._emit(16, DT.ENUM, this.state.zeroStart ? 0 : 1);
 
     this._telemetry = { gear: this.state.gear, battery, speed, voltage, current, escTemp, tripTenths, totalTenths, reg };
   };
@@ -738,7 +744,9 @@
         // 1-based convention as the telemetry mapping above.
         this.state.gear = Math.round(n);
         break;
-      case 16: this.state.boot = !!n; break;
+      // dp 16: 1 = run/push to start, 0 = start directly. The wire bit is the
+      // inverse (bit 5 set means zero-start).
+      case 16: this.state.zeroStart = !n; break;
       case 11: this.state.metric = !!n; break;
       case 101: this.state.limit1 = raw ? (Math.trunc(n) & 0xff) : Math.max(0, Math.min(255, n)); break;
       case 102: this.state.limit2 = raw ? (Math.trunc(n) & 0xff) : Math.max(0, Math.min(255, n)); break;
@@ -767,7 +775,7 @@
       (s.light ? 0x04 : 0) |
       (s.atmosphere ? 0x08 : 0) |
       (s.cruise ? 0x10 : 0) |
-      (s.boot ? 0x20 : 0) |
+      (s.zeroStart ? 0x20 : 0) |
       (s.metric ? 0x40 : 0) |
       (s.lock ? 0x00 : 0x80);
     p[4] = s.limitCruise & 0xff;

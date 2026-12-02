@@ -266,10 +266,14 @@ emits `dp 15` / `dp 1`, so the UI shows the scooter's real state.
 
 The control byte's bit 7 is the lock state, and it is **inverted**:
 `0 = locked`, `1 = unlocked`. The other bits are gear (0–1, 0-based),
-headlight (2), atmosphere light (3), cruise (4), start mode (5), units (6).
-Every control frame repeats the whole state, so the app always builds it from
-the last telemetry frame: sending a limit with a stale gear or lock value would
-otherwise switch gear or lock the scooter.
+headlight (2), atmosphere light (3), cruise (4), zero-start (5), units (6).
+Bit 5 is the controller's zero-start flag: `1` = start directly off the
+throttle, `0` = run/push to start. dp 16 uses the opposite convention
+(`0` = start directly, `1` = run/push), so the adapter inverts bit 5 when it
+emits and writes dp 16 — without that the two options appeared swapped on the
+keyless scooter. Every control frame repeats the whole state, so the app always
+builds it from the last telemetry frame: sending a limit with a stale gear or
+lock value would otherwise switch gear or lock the scooter.
 
 Acceleration, brake response and the speed limit live on the motor controller,
 not in the display state frame. AovoPRO enters UF mode (`A5 00 FF …`), then
